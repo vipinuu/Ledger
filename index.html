@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script src="https://accounts.google.com/gsi/client" async></script>
+<title>Ledger – personal money</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>💸</text></svg>">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef2f1;--card:#fff;--ink:#12262b;--mute:#5d7077;--line:#d8e1e0;--acc:#0f766e;--accbg:#d9f0ec;--bad:#b4372b;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1a1d;--card:#15262a;--ink:#e6f0ee;--mute:#8fa5a9;--line:#244048;--acc:#3dc4b4;--accbg:#143c3a;--bad:#ff8a7a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0e1a1d;--card:#15262a;--ink:#e6f0ee;--mute:#8fa5a9;--line:#244048;--acc:#3dc4b4;--accbg:#143c3a;--bad:#ff8a7a;color-scheme:dark}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Manrope,system-ui,sans-serif}
+.wrap{max-width:900px;margin:0 auto;padding:20px 16px 60px}
+h1{font-size:26px;margin:0;font-weight:800;letter-spacing:-.02em}
+.sub{color:var(--mute);margin:2px 0 18px}
+nav{display:flex;gap:6px;overflow-x:auto;margin-bottom:16px;border-bottom:1px solid var(--line)}
+nav button{background:none;border:0;border-bottom:3px solid transparent;padding:10px 14px;font:inherit;font-weight:600;color:var(--mute);cursor:pointer;white-space:nowrap}
+nav button.on{color:var(--acc);border-color:var(--acc)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
+.card h2{font-size:16px;margin:0 0 10px}
+.big{font-size:34px;font-weight:800;letter-spacing:-.03em}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:end}
+label{display:flex;flex-direction:column;font-size:12px;color:var(--mute);gap:3px;flex:1;min-width:110px}
+input,select,textarea{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);width:100%}
+textarea{min-height:110px;resize:vertical}
+button.btn{background:var(--acc);color:var(--bg);border:0;border-radius:6px;padding:9px 16px;font:inherit;font-weight:700;cursor:pointer}
+button.ghost{background:none;border:1px solid var(--line);color:var(--ink)}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.tw{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);font-size:14px;white-space:nowrap}
+th{color:var(--mute);font-weight:600;font-size:12px}
+td.amt{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+.tag{background:var(--accbg);color:var(--acc);border-radius:20px;padding:2px 9px;font-size:12px;font-weight:600}
+.bar{display:flex;align-items:center;gap:10px;margin:6px 0;font-size:13px}
+.bar i{display:block;height:10px;background:var(--acc);border-radius:5px;min-width:3px}
+.bar span:first-child{width:110px;color:var(--mute)}
+.empty{color:var(--mute);padding:14px 0}
+.prog{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin:8px 0}
+.prog i{display:block;height:100%;background:var(--acc)}
+.x{background:none;border:0;color:var(--mute);cursor:pointer;font-size:16px}
+.note{font-size:13px;color:var(--mute)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Ledger</h1>
+  <p class="sub">Your expenses, categorized. Add features as tabs.</p>
+  <nav id="nav" aria-label="Sections"></nav>
+  <main id="view"></main>
+</div>
+<script>
+/* ---------- storage ---------- */
+const KEY='ledger-v2';
+let S={expenses:[],goals:[],rules:{},deleted:{},cfg:{},cats:['Food','Groceries','Transport','Shopping','Bills & Utilities','Subscriptions','Health','Entertainment','Travel','Other']};
+try{const r=localStorage.getItem(KEY);if(r)S=Object.assign(S,JSON.parse(r))}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const uid=()=>Math.random().toString(36).slice(2,9);
+const inr=n=>'₹'+Math.round(n).toLocaleString('en-IN');
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const today=()=>new Date().toISOString().slice(0,10);
+const mkey=d=>d.slice(0,7);
+
+/* ---------- categorization: keyword defaults + rules you teach it ---------- */
+const KW={Food:['swiggy','zomato','restaurant','cafe','dominos','kfc','mcdonald'],Groceries:['bigbasket','blinkit','zepto','dmart','supermarket','lulu','instamart'],
+Transport:['uber','ola','rapido','irctc','fuel','petrol','metro','redbus'],Shopping:['amazon','flipkart','myntra','ajio','nykaa'],
+'Bills & Utilities':['electricity','kseb','bsnl','jio','airtel','vi ','broadband','water bill','gas'],Subscriptions:['netflix','spotify','prime','hotstar','youtube','icloud','google one','chatgpt','claude','subscription'],
+Health:['pharmacy','apollo','hospital','clinic','medplus','1mg'],Entertainment:['bookmyshow','pvr','inox'],Travel:['makemytrip','goibibo','airbnb','indigo','hotel']};
+function categorize(m){const k=m.toLowerCase();if(S.rules[k])return S.rules[k];
+ for(const c in KW)if(KW[c].some(w=>k.includes(w)))return c;return 'Other'}
+
+/* ---------- email parsing (paste text from receipts / bank alerts) ---------- */
+function parseEmails(txt){
+ return txt.split(/\n\s*-{3,}\s*\n|\n{3,}/).map(b=>b.trim()).filter(Boolean).map(b=>{
+  const a=b.match(/(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)/i);if(!a)return null;
+  const amount=parseFloat(a[1].replace(/,/g,''));
+  const m=b.match(/(?:at|to|from|towards|merchant[:\s]+|paid to)\s+([A-Za-z0-9&.' -]{2,30}?)(?=\s+(?:on|for|via|using|ref|is|has|with)\b|[.,\n]|$)/i);
+  const subj=b.match(/^subject:\s*(.+)$/im);
+  let merchant=(m?m[1]:subj?subj[1]:b.split('\n')[0]).trim().slice(0,30);
+  const dm=b.match(/(\d{4}-\d{2}-\d{2})/)||null;let date=dm?dm[1]:today();
+  const d2=b.match(/(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})/);if(d2)date=`${d2[3]}-${d2[2].padStart(2,'0')}-${d2[1].padStart(2,'0')}`;
+  return{id:uid(),date,merchant,amount,category:categorize(merchant),source:'email',u:Date.now()}}).filter(Boolean)}
+
+/* ---------- feature modules: add a new one by pushing to this list ---------- */
+const MODULES=[];
+let active='overview';
+function register(m){MODULES.push(m)}
+
+register({id:'overview',title:'Overview',render(){
+ const mk=today().slice(0,7),mo=S.expenses.filter(e=>mkey(e.date)===mk);
+ const tot=mo.reduce((s,e)=>s+e.amount,0),by={};mo.forEach(e=>by[e.category]=(by[e.category]||0)+e.amount);
+ const rows=Object.entries(by).sort((a,b)=>b[1]-a[1]),max=rows[0]?rows[0][1]:1;
+ return `<div class="card"><div class="note">Spent this month</div><div class="big">${inr(tot)}</div></div>
+ <div class="card"><h2>By category</h2>${rows.length?rows.map(([c,v])=>`<div class="bar"><span>${esc(c)}</span><i style="width:${v/max*55}%"></i><span>${inr(v)}</span></div>`).join(''):'<div class="empty">No expenses this month yet. Add one in the Expenses tab.</div>'}</div>`}});
+
+register({id:'expenses',title:'Expenses',render(){
+ const opts=S.cats.map(c=>`<option>${esc(c)}</option>`).join('');
+ const list=[...S.expenses].sort((a,b)=>b.date.localeCompare(a.date));
+ return `<div class="card"><h2>Add an expense</h2><div class="row">
+  <label>Date<input type="date" id="d" value="${today()}"></label>
+  <label>Merchant<input id="m" placeholder="e.g. Swiggy"></label>
+  <label>Amount (₹)<input id="a" type="number" min="0" step="0.01"></label>
+  <label>Category<select id="c"><option value="">Auto</option>${opts}</select></label>
+  <button class="btn" id="add">Add expense</button></div></div>
+ <div class="card"><h2>Import from email</h2>
+  <p class="note">Paste receipts or bank alerts (separate several with a line of ---). Amounts like ₹450, Rs. 1,299.00 or INR 80 are picked up.</p>
+  <textarea id="em" placeholder="Your payment of Rs. 349.00 to Netflix on 12-11-2026 was successful."></textarea>
+  <div class="row" style="margin-top:8px"><button class="btn" id="imp">Import expenses</button><span class="note" id="impmsg"></span></div></div>
+ <div class="card"><h2>All expenses</h2>${list.length?`<div class="tw"><table><tr><th>Date</th><th>Merchant</th><th>Category</th><th style="text-align:right">Amount</th><th></th></tr>
+ ${list.map(e=>`<tr><td>${e.date}</td><td>${esc(e.merchant)}${e.source==='email'?' <span class="note">(email)</span>':''}</td>
+ <td><select data-cat="${e.id}" style="width:auto;padding:3px 6px">${S.cats.map(c=>`<option${c===e.category?' selected':''}>${esc(c)}</option>`).join('')}</select></td>
+ <td class="amt">${inr(e.amount)}</td><td><button class="x" data-del="${e.id}" aria-label="Delete">✕</button></td></tr>`).join('')}</table></div>`:'<div class="empty">Nothing here yet. Add an expense or import an email above.</div>'}</div>`},
+ bind(){
+  const $=id=>document.getElementById(id);
+  $('add').onclick=()=>{const m=$('m').value.trim(),a=parseFloat($('a').value);if(!m||!(a>0))return $('m').focus();
+   S.expenses.push({id:uid(),date:$('d').value||today(),merchant:m,amount:a,category:$('c').value||categorize(m),source:'manual',u:Date.now()});save();draw()};
+  $('imp').onclick=()=>{const r=parseEmails($('em').value);if(!r.length){$('impmsg').textContent='No amounts found. Check the text includes ₹, Rs or INR.';return}
+   S.expenses.push(...r);save();draw()};
+  document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{S.deleted[b.dataset.del]=Date.now();S.expenses=S.expenses.filter(e=>e.id!==b.dataset.del);save();draw()});
+  document.querySelectorAll('[data-cat]').forEach(s=>s.onchange=()=>{const e=S.expenses.find(x=>x.id===s.dataset.cat);e.category=s.value;e.u=Date.now();S.rules[e.merchant.toLowerCase()]=s.value;save();draw()});
+ }});
+
+register({id:'subs',title:'Subscriptions',render(){
+ const g={};S.expenses.forEach(e=>{const k=e.merchant.toLowerCase();(g[k]=g[k]||[]).push(e)});
+ const subs=Object.values(g).map(a=>({name:a[0].merchant,months:new Set(a.map(e=>mkey(e.date))).size,amt:a[a.length-1].amount,cat:a[0].category}))
+  .filter(s=>s.months>=2||s.cat==='Subscriptions');
+ const tot=subs.reduce((s,x)=>s+x.amt,0);
+ return `<div class="card"><div class="note">Estimated monthly cost</div><div class="big">${inr(tot)}</div><div class="note">${inr(tot*12)} a year</div></div>
+ <div class="card"><h2>Recurring charges</h2>${subs.length?`<div class="tw"><table><tr><th>Merchant</th><th>Months seen</th><th style="text-align:right">Last amount</th></tr>
+ ${subs.map(s=>`<tr><td>${esc(s.name)}</td><td>${s.months}</td><td class="amt">${inr(s.amt)}</td></tr>`).join('')}</table></div>`:'<div class="empty">Nothing recurring yet. Charges seen in two or more months, or categorized as Subscriptions, show up here.</div>'}</div>`}});
+
+register({id:'goals',title:'Goals',render(){
+ return `<div class="card"><h2>New goal</h2><div class="row">
+  <label>Goal<input id="gn" placeholder="Emergency fund"></label>
+  <label>Target (₹)<input id="gt" type="number" min="0"></label>
+  <label>Saved so far (₹)<input id="gs" type="number" min="0" value="0"></label>
+  <label>Target date<input id="gd" type="date"></label>
+  <button class="btn" id="gadd">Add goal</button></div></div>
+ ${S.goals.length?`<div class="grid">${S.goals.map(g=>{const p=Math.min(100,g.saved/g.target*100),left=Math.max(0,g.target-g.saved);
+  const mths=Math.max(1,Math.ceil((new Date(g.date)-new Date())/2629800000));
+  return `<div class="card"><h2>${esc(g.name)} <button class="x" data-gdel="${g.id}" aria-label="Delete goal">✕</button></h2>
+  <div class="prog"><i style="width:${p}%"></i></div><div class="note">${inr(g.saved)} of ${inr(g.target)} (${Math.round(p)}%)</div>
+  <div style="margin:8px 0"><b>${left?inr(left/mths):'Done'}</b>${left?' <span class="note">a month for '+mths+' months</span>':''}</div>
+  <div class="row"><input type="number" id="ga-${g.id}" placeholder="Add savings" min="0"><button class="btn ghost" data-gadd="${g.id}">Add</button></div></div>`}).join('')}</div>`:'<div class="empty">No goals yet. Add one above to see how much to save each month.</div>'}`},
+ bind(){
+  const $=id=>document.getElementById(id);
+  $('gadd').onclick=()=>{const n=$('gn').value.trim(),t=parseFloat($('gt').value);if(!n||!(t>0)||!$('gd').value)return;
+   S.goals.push({id:uid(),name:n,target:t,saved:parseFloat($('gs').value)||0,date:$('gd').value});save();draw()};
+  document.querySelectorAll('[data-gdel]').forEach(b=>b.onclick=()=>{S.goals=S.goals.filter(g=>g.id!==b.dataset.gdel);save();draw()});
+  document.querySelectorAll('[data-gadd]').forEach(b=>b.onclick=()=>{const v=parseFloat(document.getElementById('ga-'+b.dataset.gadd).value);if(v>0){S.goals.find(g=>g.id===b.dataset.gadd).saved+=v;save();draw()}});
+ }});
+
+/* ---------- Gmail fetch + Mac sync (stage 1) ---------- */
+const CFG=()=>S.cfg=S.cfg||{};let msg='';
+const b64=s=>{try{return decodeURIComponent(escape(atob(s.replace(/-/g,'+').replace(/_/g,'/'))))}catch(e){return ''}};
+function findPart(p,t){if(p.mimeType===t&&p.body&&p.body.data)return p.body.data;for(const x of p.parts||[]){const r=findPart(x,t);if(r)return r}return null}
+function bodyOf(p){const a=findPart(p,'text/plain');if(a)return b64(a);const h=findPart(p,'text/html');
+ return h?b64(h).replace(/<style[\s\S]*?<\/style>/gi,'').replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ').replace(/\s+/g,' '):''}
+function gtoken(){return new Promise((res,rej)=>{if(!window.google)return rej(new Error('Google sign-in script did not load. Check your connection.'));
+ google.accounts.oauth2.initTokenClient({client_id:CFG().cid,scope:'https://www.googleapis.com/auth/gmail.readonly',
+ callback:r=>r.access_token?res(r.access_token):rej(new Error(r.error||'Sign-in cancelled'))}).requestAccessToken()})}
+async function gmailFetch(tok,days){
+ const q=encodeURIComponent(`newer_than:${days}d (debited OR spent OR "payment of" OR receipt OR invoice OR "order confirmed")`);
+ const H={Authorization:'Bearer '+tok};let added=0;
+ const l=await(await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=100&q=${q}`,{headers:H})).json();
+ for(const m of l.messages||[]){const id='g'+m.id;if(S.expenses.some(e=>e.id===id)||S.deleted[id])continue;
+  const r=await(await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${m.id}?format=full`,{headers:H})).json();
+  const sj=((r.payload.headers||[]).find(h=>h.name.toLowerCase()==='subject')||{}).value||'';
+  const text=`Subject: ${sj}\n${bodyOf(r.payload)}`.slice(0,4000);
+  if(/credited|refund/i.test(text)&&!/debited|paid|spent|purchase/i.test(text))continue;
+  const p=parseEmails(text)[0];if(!p)continue;
+  p.id=id;p.date=new Date(+r.internalDate).toISOString().slice(0,10);S.expenses.push(p);added++}
+ return added}
+async function doSync(){const c=CFG();
+ const r=await fetch(c.url.replace(/\/$/,'')+'/api/sync',{method:'POST',headers:{'Content-Type':'application/json','X-Token':c.token},body:JSON.stringify({expenses:S.expenses,deleted:S.deleted})});
+ if(!r.ok)throw new Error(r.status===401?'The sync token does not match the Mac.':'Mac replied '+r.status);
+ const d=await r.json();Object.assign(S.deleted,d.deleted);const m=new Map(S.expenses.map(e=>[e.id,e]));
+ d.expenses.forEach(e=>{const x=m.get(e.id);if(!x||(e.u||0)>(x.u||0))m.set(e.id,e)});
+ S.expenses=[...m.values()].filter(e=>!(S.deleted[e.id]>(e.u||0)));c.last=new Date().toLocaleString();save()}
+register({id:'sync',title:'Gmail & Sync',render(){const c=CFG();
+ return `<div class="card"><h2>Fetch from Gmail</h2><p class="note">Reads receipts and bank alerts (read-only) when you press the button. Emails already imported are skipped.</p>
+ <label>Google client ID<input id="cid" value="${esc(c.cid||'')}" placeholder="xxxx.apps.googleusercontent.com"></label>
+ <div class="row" style="margin-top:8px"><label>Look back<select id="days"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select></label>
+ <button class="btn" id="gf">Fetch new emails</button></div></div>
+ <div class="card"><h2>Sync with Mac</h2><p class="note">${c.last?'Last synced '+esc(c.last)+'.':'Not synced yet.'}</p>
+ <div class="row"><label>Mac address<input id="url" value="${esc(c.url||'')}" placeholder="https://your-mac.tailnet-name.ts.net"></label>
+ <label>Sync token<input id="tok" type="password" value="${esc(c.token||'')}"></label></div>
+ <div style="margin-top:8px"><button class="btn" id="sy">Sync now</button></div></div>
+ <div class="note" id="msg" role="status">${esc(msg)}</div>`},
+ bind(){const $=id=>document.getElementById(id);
+  [['cid','cid'],['url','url'],['tok','token']].forEach(([i,k])=>$(i).onchange=()=>{CFG()[k]=$(i).value.trim();save()});
+  const run=async fn=>{try{msg='Working…';$('msg').textContent=msg;msg=await fn();}catch(e){msg='Problem: '+e.message}draw()};
+  $('gf').onclick=()=>{const c=CFG();c.cid=$('cid').value.trim();save();if(!c.cid){msg='Add your Google client ID first.';return draw()}
+   gtoken().then(t=>run(async()=>{const n=await gmailFetch(t,$('days').value);save();if(c.url&&c.token)await doSync();return n+' new expenses added.'}),e=>run(async()=>{throw e}))};
+  $('sy').onclick=()=>{const c=CFG();if(!c.url||!c.token){msg='Add the Mac address and token first.';return draw()}run(async()=>{await doSync();return 'Synced with your Mac.'})};
+ }});
+
+/* ---------- shell ---------- */
+function draw(){
+ document.getElementById('nav').innerHTML=MODULES.map(m=>`<button class="${m.id===active?'on':''}" data-t="${m.id}">${m.title}</button>`).join('');
+ document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{active=b.dataset.t;draw()});
+ const m=MODULES.find(x=>x.id===active);document.getElementById('view').innerHTML=m.render();m.bind&&m.bind();
+}
+draw();
+</script>
+</body>
+</html>
