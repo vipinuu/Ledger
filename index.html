@@ -3,7 +3,6 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<script src="https://accounts.google.com/gsi/client" async></script>
 <title>Ledger – personal money</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>💸</text></svg>">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;800&display=swap" rel="stylesheet">
@@ -161,42 +160,84 @@ const b64=s=>{try{return decodeURIComponent(escape(atob(s.replace(/-/g,'+').repl
 function findPart(p,t){if(p.mimeType===t&&p.body&&p.body.data)return p.body.data;for(const x of p.parts||[]){const r=findPart(x,t);if(r)return r}return null}
 function bodyOf(p){const a=findPart(p,'text/plain');if(a)return b64(a);const h=findPart(p,'text/html');
  return h?b64(h).replace(/<style[\s\S]*?<\/style>/gi,'').replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ').replace(/\s+/g,' '):''}
-function gtoken(){return new Promise((res,rej)=>{if(!window.google)return rej(new Error('Google sign-in script did not load. Check your connection.'));
+function loadG(){return new Promise((res,rej)=>{if(window.google&&google.accounts)return res();
+ const old=document.getElementById('gsi');if(old)old.remove();const t=document.createElement('script');t.id='gsi';t.src='https://accounts.google.com/gsi/client';
+ t.onload=()=>res();t.onerror=()=>rej(new Error('Could not load Google sign-in. Pause any ad blocker for this site, reload, and try again.'));document.head.appendChild(t)})}
+function gtoken(){return new Promise((res,rej)=>{if(!(window.google&&google.accounts)){loadG().catch(()=>{});return rej(new Error('Google sign-in was still loading. Wait a few seconds and press Fetch again.'))}
  google.accounts.oauth2.initTokenClient({client_id:CFG().cid,scope:'https://www.googleapis.com/auth/gmail.readonly',
  callback:r=>r.access_token?res(r.access_token):rej(new Error(r.error||'Sign-in cancelled'))}).requestAccessToken()})}
+const DEF_SND='hdfcbank.bank.in, hdfcbank.net, hdfcbank.com';let skipNote='';
+const sndList=()=>(CFG().senders||DEF_SND).split(/[\s,]+/).map(x=>x.trim().toLowerCase()).filter(Boolean);
+function parseBank(body,sj,ms){
+ const t=(sj+' '+body).replace(/\s+/g,' ');
+ if(!/debited|spent|withdrawn|used at|used for|purchase/i.test(t)||/refund|reversal|reversed/i.test(t))return null;
+ const a=t.match(/(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)/i);if(!a)return null;
+ let mer=null,m=t.match(/to VPA\s+\S+\s+(.+?)\s+on\s+\d/i);if(m)mer=m[1];
+ if(!mer&&(m=t.match(/to VPA\s+([^@\s]+)@/i)))mer=m[1];
+ if(!mer&&(m=t.match(/(?:towards|used at|spent at|\bat)\s+(.+?)\s+on\s+\d/i)))mer=m[1];
+ if(!mer&&(m=t.match(/(?:to|beneficiary)\s+([A-Za-z0-9&.' -]{3,40}?)\s+(?:on|ref|via|through)\b/i)))mer=m[1];
+ mer=(mer||'Unknown bank debit').replace(/[.,;:]+$/,'').trim().slice(0,40);
+ let date=new Date(ms).toISOString().slice(0,10),d=t.match(/(\d{1,2})[-\/](\d{1,2})[-\/](\d{2,4})/);
+ if(d)date=`${d[3].length===2?'20'+d[3]:d[3]}-${d[2].padStart(2,'0')}-${d[1].padStart(2,'0')}`;
+ else if(d=t.match(/(\d{1,2})\s+([A-Za-z]{3})[a-z]*,?\s+(\d{4})/)){const i=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(d[2].toLowerCase());if(i>=0)date=`${d[3]}-${String(i+1).padStart(2,'0')}-${d[1].padStart(2,'0')}`}
+ return{id:'',date,merchant:mer,amount:parseFloat(a[1].replace(/,/g,'')),category:categorize(mer),source:'bank',u:Date.now()}}
+/*END parseBank*/
 async function gmailFetch(tok,days){
- const q=encodeURIComponent(`newer_than:${days}d (debited OR spent OR "payment of" OR receipt OR invoice OR "order confirmed")`);
- const H={Authorization:'Bearer '+tok};let added=0;
- const l=await(await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=100&q=${q}`,{headers:H})).json();
- for(const m of l.messages||[]){const id='g'+m.id;if(S.expenses.some(e=>e.id===id)||S.deleted[id])continue;
+ const sn=sndList();if(!sn.length)throw new Error('Add at least one bank sender domain.');
+ const q=encodeURIComponent(`from:(${sn.join(' OR ')}) newer_than:${days}d`),H={Authorization:'Bearer '+tok};let added=0,skipped=0,ids=[],pg='';
+ for(let i=0;i<5;i++){const l=await(await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=100&q=${q}${pg}`,{headers:H})).json();
+  ids.push(...(l.messages||[]));if(!l.nextPageToken)break;pg='&pageToken='+l.nextPageToken}
+ for(const m of ids){const id='g'+m.id;if(S.expenses.some(e=>e.id===id)||S.deleted[id])continue;
   const r=await(await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${m.id}?format=full`,{headers:H})).json();
-  const sj=((r.payload.headers||[]).find(h=>h.name.toLowerCase()==='subject')||{}).value||'';
-  const text=`Subject: ${sj}\n${bodyOf(r.payload)}`.slice(0,4000);
-  if(/credited|refund/i.test(text)&&!/debited|paid|spent|purchase/i.test(text))continue;
-  const p=parseEmails(text)[0];if(!p)continue;
-  p.id=id;p.date=new Date(+r.internalDate).toISOString().slice(0,10);S.expenses.push(p);added++}
- return added}
+  const hd=n=>((r.payload.headers||[]).find(h=>h.name.toLowerCase()===n)||{}).value||'';
+  const dom=((hd('from').match(/@([^>\s]+)/)||[])[1]||'').toLowerCase();
+  if(!sn.some(x=>dom===x||dom.endsWith('.'+x)))continue;
+  const p=parseBank(bodyOf(r.payload).slice(0,4000),hd('subject'),+r.internalDate);
+  if(!p){skipped++;continue}
+  p.id=id;S.expenses.push(p);added++}
+ skipNote=skipped?` ${skipped} bank emails were not debit alerts or could not be read.`:'';return added}
 async function doSync(){const c=CFG();
- const r=await fetch(c.url.replace(/\/$/,'')+'/api/sync',{method:'POST',headers:{'Content-Type':'application/json','X-Token':c.token},body:JSON.stringify({expenses:S.expenses,deleted:S.deleted})});
+ let u=c.url.trim().replace(/\/+$/,'');if(!/^https?:\/\//i.test(u))u='https://'+u;
+ const r=await fetch(u+'/api/sync',{method:'POST',headers:{'Content-Type':'application/json','X-Token':c.token},body:JSON.stringify({expenses:S.expenses,deleted:S.deleted})});
  if(!r.ok)throw new Error(r.status===401?'The sync token does not match the Mac.':'Mac replied '+r.status);
  const d=await r.json();Object.assign(S.deleted,d.deleted);const m=new Map(S.expenses.map(e=>[e.id,e]));
  d.expenses.forEach(e=>{const x=m.get(e.id);if(!x||(e.u||0)>(x.u||0))m.set(e.id,e)});
  S.expenses=[...m.values()].filter(e=>!(S.deleted[e.id]>(e.u||0)));c.last=new Date().toLocaleString();save()}
+/* ---------- smart categories: sends ONLY cleaned merchant names ---------- */
+const cleanM=m=>m.replace(/\S+@\S+/g,' ').replace(/\b[xX*]{2,}\d*\b/g,' ').replace(/\d{4,}/g,' ').replace(/\b(ref|txn|upi)\b[:#.\s]*\w*/gi,' ').replace(/\s+/g,' ').trim().slice(0,40);
+function unknownList(){const m=new Map();S.expenses.forEach(e=>{const k=e.merchant.toLowerCase();if(e.category==='Other'&&!S.rules[k]){const c=cleanM(e.merchant);if(c.length>=2)m.set(k,c)}});return m}
+async function aiCategorize(names){
+ const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':CFG().akey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+ body:JSON.stringify({model:'claude-haiku-5-5',max_tokens:1500,system:'You categorize merchant names for a personal expense tracker in India. Allowed categories: '+S.cats.join(', ')+'. Reply with ONLY a JSON object mapping each given merchant name, exactly as written, to one allowed category. Use Other if unsure.',messages:[{role:'user',content:JSON.stringify(names)}]})});
+ if(r.status===401)throw new Error('The API key was rejected.');if(!r.ok)throw new Error('API replied '+r.status);
+ const d=await r.json();const t=(d.content||[]).map(x=>x.text||'').join('').replace(/```json|```/g,'').trim();return JSON.parse(t)}
+async function aiRun(){const u=unknownList();if(!u.size)return 'No unknown merchants to categorize.';
+ const keys=[...u.keys()];let done=0;
+ for(let i=0;i<keys.length;i+=40){const part=keys.slice(i,i+40),names=part.map(k=>u.get(k)),out=await aiCategorize(names);
+  part.forEach((k,j)=>{const c=out[names[j]],cat=S.cats.includes(c)?c:'Other';S.rules[k]=cat;
+   S.expenses.forEach(e=>{if(e.merchant.toLowerCase()===k&&e.category==='Other'){e.category=cat;e.u=Date.now()}});if(cat!=='Other')done++})}
+ save();return done+' of '+keys.length+' merchants categorized.'}
 register({id:'sync',title:'Gmail & Sync',render(){const c=CFG();
- return `<div class="card"><h2>Fetch from Gmail</h2><p class="note">Reads receipts and bank alerts (read-only) when you press the button. Emails already imported are skipped.</p>
+ return `<div class="card"><h2>Fetch from Gmail</h2><p class="note">Reads only debit alerts from the bank senders below (read-only) when you press the button. Mail from any other sender is ignored. Emails already imported are skipped.</p>
  <label>Google client ID<input id="cid" value="${esc(c.cid||'')}" placeholder="xxxx.apps.googleusercontent.com"></label>
+ <label style="margin-top:8px">Bank sender domains<input id="snd" value="${esc(c.senders||DEF_SND)}"></label>
  <div class="row" style="margin-top:8px"><label>Look back<select id="days"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select></label>
  <button class="btn" id="gf">Fetch new emails</button></div></div>
+ <div class="card"><h2>Smart categories (optional)</h2><p class="note">Sends only cleaned merchant names (no amounts, dates or email text) to Anthropic, once per merchant. Answers are remembered.</p>
+ <label>Anthropic API key<input id="ak" type="password" value="${esc(c.akey||'')}" placeholder="sk-ant-..."></label>
+ <p class="note">${(()=>{const u=[...unknownList().values()];return u.length?'Would send '+u.length+': '+esc(u.slice(0,12).join(', '))+(u.length>12?' and more':''):'No unknown merchants right now.'})()}</p>
+ <button class="btn" id="ai">Categorize now</button></div>
  <div class="card"><h2>Sync with Mac</h2><p class="note">${c.last?'Last synced '+esc(c.last)+'.':'Not synced yet.'}</p>
  <div class="row"><label>Mac address<input id="url" value="${esc(c.url||'')}" placeholder="https://your-mac.tailnet-name.ts.net"></label>
  <label>Sync token<input id="tok" type="password" value="${esc(c.token||'')}"></label></div>
  <div style="margin-top:8px"><button class="btn" id="sy">Sync now</button></div></div>
  <div class="note" id="msg" role="status">${esc(msg)}</div>`},
  bind(){const $=id=>document.getElementById(id);
-  [['cid','cid'],['url','url'],['tok','token']].forEach(([i,k])=>$(i).onchange=()=>{CFG()[k]=$(i).value.trim();save()});
+  [['cid','cid'],['url','url'],['tok','token'],['ak','akey'],['snd','senders']].forEach(([i,k])=>$(i).onchange=()=>{CFG()[k]=$(i).value.trim();save()});
   const run=async fn=>{try{msg='Working…';$('msg').textContent=msg;msg=await fn();}catch(e){msg='Problem: '+e.message}draw()};
   $('gf').onclick=()=>{const c=CFG();c.cid=$('cid').value.trim();save();if(!c.cid){msg='Add your Google client ID first.';return draw()}
-   gtoken().then(t=>run(async()=>{const n=await gmailFetch(t,$('days').value);save();if(c.url&&c.token)await doSync();return n+' new expenses added.'}),e=>run(async()=>{throw e}))};
+   gtoken().then(t=>run(async()=>{const n=await gmailFetch(t,$('days').value);save();let x='';if(c.akey){try{x=' '+await aiRun()}catch(e){x=' Categorizing failed: '+e.message}}if(c.url&&c.token)await doSync();return n+' new expenses added.'+skipNote+x}),e=>run(async()=>{throw e}))};
+  $('ai').onclick=()=>{const c=CFG();c.akey=$('ak').value.trim();save();if(!c.akey){msg='Add your Anthropic API key first.';return draw()}run(async()=>{const m=await aiRun();if(c.url&&c.token)await doSync().catch(()=>{});return m})};
   $('sy').onclick=()=>{const c=CFG();if(!c.url||!c.token){msg='Add the Mac address and token first.';return draw()}run(async()=>{await doSync();return 'Synced with your Mac.'})};
  }});
 
@@ -206,6 +247,7 @@ function draw(){
  document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{active=b.dataset.t;draw()});
  const m=MODULES.find(x=>x.id===active);document.getElementById('view').innerHTML=m.render();m.bind&&m.bind();
 }
+loadG().catch(()=>{});
 draw();
 </script>
 </body>
