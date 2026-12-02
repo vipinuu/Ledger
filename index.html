@@ -112,7 +112,7 @@ register({id:'overview',title:'Overview',render(){
  const mo=vm==='all'?S.expenses:S.expenses.filter(e=>mkey(e.date)===vm);
  const tot=mo.reduce((t,e)=>t+e.amount,0),by={};mo.forEach(e=>by[e.category]=(by[e.category]||0)+e.amount);
  const rows=Object.entries(by).sort((a,b)=>b[1]-a[1]).slice(0,8),max=rows[0]?rows[0][1]:1;
- const rec=[...mo].sort((a,b)=>b.date.localeCompare(a.date)).slice(0,5),src={bank:'bank alert',email:'from email',manual:'added by hand'};
+ const rec=[...mo].sort((a,b)=>b.date.localeCompare(a.date)).slice(0,5),src={bank:'bank alert',ai:'bank alert (AI)',receipt:'receipt (AI)',email:'from email',manual:'added by hand'};
  return `<div class="card banner desk"><div><b>${c.last?'Synced with Mac':'Not synced yet'}</b><div class="note">${c.last?'Backup updated '+esc(c.last)+'.':'Set up Sync to back up to your Mac.'}</div></div><button class="btn" id="ovs">Sync now</button></div>
  <label style="margin-bottom:12px;max-width:260px">Showing<select id="ovm">${ms.map(m=>`<option value="${m}"${m===vm?' selected':''}>${mlabel(m)}</option>`).join('')}<option value="all"${vm==='all'?' selected':''}>All time</option></select></label>
  <div class="card"><div class="note">Spent · ${mlabel(vm||cur)}</div><div class="big">${inr(tot)}</div>
@@ -136,25 +136,25 @@ register({id:'expenses',title:'Expenses',render(){
   <label>Amount (₹)<input id="a" type="number" min="0" step="0.01"></label>
   <label>Category<select id="c"><option value="">Auto</option>${opts}</select></label>
   <button class="btn" id="add">Add expense</button></div></div>
- <div class="card"><h2>Import from email</h2>
+ ${isPhone()?'':`<div class="card"><h2>Import from email</h2>
   <p class="note">Paste receipts or bank alerts (separate several with a line of ---). Amounts like ₹450, Rs. 1,299.00 or INR 80 are picked up.</p>
   <textarea id="em" placeholder="Your payment of Rs. 349.00 to Netflix on 12-11-2026 was successful."></textarea>
-  <div class="row" style="margin-top:8px"><button class="btn" id="imp">Import expenses</button><span class="note" id="impmsg"></span></div></div>
+  <div class="row" style="margin-top:8px"><button class="btn" id="imp">Import expenses</button><span class="note" id="impmsg"></span></div></div>`}
  <div class="card"><h2>All expenses</h2>${list.length?`<div class="tw"><table><tr><th>Date</th><th>Merchant</th><th>Category</th><th style="text-align:right">Amount</th><th></th></tr>
- ${list.map(e=>`<tr><td>${e.date}</td><td>${esc(e.merchant)}${e.source==='email'?' <span class="note">(email)</span>':''}</td>
+ ${list.map(e=>`<tr><td>${e.date}</td><td>${esc(e.merchant)}${e.source&&e.source!=='manual'?' <span class="note">('+({bank:'bank alert',ai:'AI',receipt:'receipt'}[e.source]||'email')+')</span>':''}</td>
  <td><select data-cat="${e.id}" style="width:auto;padding:3px 6px">${S.cats.map(c=>`<option${c===e.category?' selected':''}>${esc(c)}</option>`).join('')}</select></td>
  <td class="amt">${inr(e.amount)}</td><td><button class="x" data-del="${e.id}" aria-label="Delete">✕</button></td></tr>`).join('')}</table></div>`:'<div class="empty">Nothing here yet. Add an expense or import an email above.</div>'}</div>`},
  bind(){
   const $=id=>document.getElementById(id);
   $('add').onclick=()=>{const m=$('m').value.trim(),a=parseFloat($('a').value);if(!m||!(a>0))return $('m').focus();
    S.expenses.push({id:uid(),date:$('d').value||today(),merchant:m,amount:a,category:$('c').value||categorize(m),source:'manual',u:Date.now()});save();draw()};
-  $('imp').onclick=()=>{const r=parseEmails($('em').value);if(!r.length){$('impmsg').textContent='No amounts found. Check the text includes ₹, Rs or INR.';return}
+  const ib=$('imp');if(ib)ib.onclick=()=>{const r=parseEmails($('em').value);if(!r.length){$('impmsg').textContent='No amounts found. Check the text includes ₹, Rs or INR.';return}
    S.expenses.push(...r);save();draw()};
   document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{S.deleted[b.dataset.del]=Date.now();S.expenses=S.expenses.filter(e=>e.id!==b.dataset.del);save();draw()});
   document.querySelectorAll('[data-cat]').forEach(s=>s.onchange=()=>{const e=S.expenses.find(x=>x.id===s.dataset.cat);e.category=s.value;e.u=Date.now();S.rules[e.merchant.toLowerCase()]=s.value;save();draw()});
  }});
 
-register({id:'subs',title:'Subscriptions',render(){
+register({id:'subs',title:'Subscriptions',desk:true,render(){
  const {subs,removed,addable}=subsCalc(),tot=subs.reduce((t,x)=>t+x.amt,0);
  return `<div class="card"><div class="note">Estimated monthly cost</div><div class="big">${inr(tot)}</div><div class="note">${inr(tot*12)} a year</div></div>
  <div class="card"><h2>Recurring charges</h2><p class="note">Merchants seen in two or more months, or categorized as Subscriptions. Remove anything that isn't really a subscription.</p>${subs.length?`<div class="tw"><table><tr><th>Merchant</th><th>Months</th><th style="text-align:right">Last amount</th><th></th></tr>
@@ -165,7 +165,7 @@ register({id:'subs',title:'Subscriptions',render(){
   document.querySelectorAll('[data-sr]').forEach(b=>b.onclick=()=>{delete S.subsOff[b.dataset.sr];save();draw()});
   document.getElementById('sab').onclick=()=>{const v=document.getElementById('sa').value;if(!v)return;S.subsOn[v]=true;delete S.subsOff[v];save();draw()}}});
 
-register({id:'goals',title:'Goals',render(){
+register({id:'goals',title:'Goals',desk:true,render(){
  return `<div class="card"><h2>New goal</h2><div class="row">
   <label>Goal<input id="gn" placeholder="Emergency fund"></label>
   <label>Target (₹)<input id="gt" type="number" min="0"></label>
@@ -198,12 +198,16 @@ function loadG(){return new Promise((res,rej)=>{if(window.google&&google.account
 function gtoken(){return new Promise((res,rej)=>{if(!(window.google&&google.accounts)){loadG().catch(()=>{});return rej(new Error('Google sign-in was still loading. Wait a few seconds and press Fetch again.'))}
  google.accounts.oauth2.initTokenClient({client_id:CFG().cid,scope:'https://www.googleapis.com/auth/gmail.readonly',
  callback:r=>r.access_token?res(r.access_token):rej(new Error(r.error||'Sign-in cancelled'))}).requestAccessToken()})}
-const DEF_SND='hdfcbank.bank.in, hdfcbank.net, hdfcbank.com';let skipNote='';
-const sndList=()=>(CFG().senders||DEF_SND).split(/[\s,]+/).map(x=>x.trim().toLowerCase()).filter(Boolean);
+let skipNote='';
+const sndList=()=>(CFG().senders||'').split(/[\s,]+/).map(x=>x.trim().toLowerCase()).filter(Boolean);
+let bankWhy='';
+const maskT=t=>String(t).replace(/\s+/g,' ').replace(/\S+@\S+/g,'[vpa]').replace(/\d/g,'#').replace(/\b(Dear|Hi|Hello)\s+[A-Za-z.]+(\s+[A-Za-z.]+)?/gi,'$1 [name]');
 function parseBank(body,sj,ms){
  const t=(sj+' '+body).replace(/\s+/g,' ');
- if(!/debited|spent|withdrawn|used at|used for|purchase/i.test(t)||/refund|reversal|reversed/i.test(t))return null;
- const a=t.match(/(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)/i);if(!a)return null;
+ if(/credited|received in your/i.test(t)&&!/debited|spent|used/i.test(t)){bankWhy='credit';return null}
+ if(/refund|reversal|reversed/i.test(t)&&!/debited|spent/i.test(t)){bankWhy='refund';return null}
+ if(!/debited|spent|withdrawn|purchase|used at|used for|using your|payment of|paid to|sent to/i.test(t)){bankWhy='no debit wording';return null}
+ const a=t.match(/(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)/i);if(!a){bankWhy='no amount found';return null}
  let mer=null,m=t.match(/to VPA\s+\S+\s+(.+?)\s+on\s+\d/i);if(m)mer=m[1];
  if(!mer&&(m=t.match(/to VPA\s+([^@\s]+)@/i)))mer=m[1];
  if(!mer&&(m=t.match(/(?:towards|used at|spent at|\bat)\s+(.+?)\s+on\s+\d/i)))mer=m[1];
@@ -214,20 +218,52 @@ function parseBank(body,sj,ms){
  else if(d=t.match(/(\d{1,2})\s+([A-Za-z]{3})[a-z]*,?\s+(\d{4})/)){const i=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(d[2].toLowerCase());if(i>=0)date=`${d[3]}-${String(i+1).padStart(2,'0')}-${d[1].padStart(2,'0')}`}
  return{id:'',date,merchant:mer,amount:parseFloat(a[1].replace(/,/g,'')),category:categorize(mer),source:'bank',u:Date.now()}}
 /*END parseBank*/
+const maskAI=t=>{const keep=[],hold=x=>'\u0001'+(keep.push(x)-1)+'\u0001';
+ t=String(t).replace(/\s+/g,' ').replace(/(?:rs\.?|inr|₹)\s*[\d,]+(?:\.\d{1,2})?/gi,hold).replace(/\d{1,2}[-\/]\d{1,2}[-\/]\d{2,4}|\d{1,2}\s+[A-Za-z]{3}[a-z]*,?\s+\d{4}|\d{4}-\d{2}-\d{2}/g,hold)
+ .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)*/g,m=>/^[\w.+-]+@[\w-]+$/.test(m)?m.split('@')[0]:'[email]')
+ .replace(/\d{4,}/g,'####').replace(/\b(Dear|Hi|Hello)\s+[A-Za-z.]+(\s+[A-Za-z.]+)?/gi,'$1 [name]');
+ return t.replace(/\u0001(\d+)\u0001/g,(_,i)=>keep[+i])};
+async function aiExtract(items){
+ const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':CFG().akey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+ body:JSON.stringify({model:'claude-haiku-5-5',max_tokens:2500,system:'You extract money-spent transactions from emails for a personal expense tracker in India. For each numbered email decide if it reports a payment, debit, purchase, bill payment or subscription charge made BY the user. Ignore credits, refunds, salary, OTPs, statements, balances, offers, reminders of dues not yet paid, and shipping updates. Reply with ONLY a JSON array with one object per email: {"i":number,"expense":true or false,"merchant":"shop or service paid, not the bank","amount":number in INR,"date":"YYYY-MM-DD or null","kind":"bank_alert" or "receipt"}. Use kind receipt when the email comes from the merchant itself, and bank_alert when it comes from a bank or payment app.',messages:[{role:'user',content:JSON.stringify(items)}]})});
+ if(r.status===401)throw new Error('The API key was rejected.');if(!r.ok)throw new Error('API replied '+r.status);
+ const d=await r.json(),t=(d.content||[]).map(x=>x.text||'').join('').replace(/```json|```/g,'').trim(),m=t.match(/\[[\s\S]*\]/);return JSON.parse(m?m[0]:t)}
+function dedupeReceipts(){let n=0;const bank=S.expenses.filter(e=>e.source==='bank'||e.source==='ai');
+ S.expenses=S.expenses.filter(e=>{if(e.source!=='receipt')return true;const t=new Date(e.date).getTime();
+  const dup=bank.some(b=>Math.abs(b.amount-e.amount)<0.01&&Math.abs(new Date(b.date).getTime()-t)<=129600000);
+  if(dup){S.deleted[e.id]=Date.now();n++}return !dup});return n}
 async function gmailFetch(tok,days){
- const sn=sndList();if(!sn.length)throw new Error('Add at least one bank sender domain.');
- const q=encodeURIComponent(`from:(${sn.join(' OR ')}) newer_than:${days}d`),H={Authorization:'Bearer '+tok};let added=0,skipped=0,ids=[],pg='';
- for(let i=0;i<5;i++){const l=await(await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=100&q=${q}${pg}`,{headers:H})).json();
+ const sn=sndList(),c=CFG(),H={Authorization:'Bearer '+tok};c.seen=c.seen||{};
+ const kw='(debited OR spent OR payment OR paid OR purchase OR transaction OR UPI OR receipt OR invoice OR "order confirmed" OR subscription)';
+ const q=encodeURIComponent(`${sn.length?'from:('+sn.join(' OR ')+')':kw+' -category:promotions -category:social'} newer_than:${days}d`);
+ let ids=[],pg='';
+ for(let i=0;i<3;i++){const l=await(await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=100&q=${q}${pg}`,{headers:H})).json();
   ids.push(...(l.messages||[]));if(!l.nextPageToken)break;pg='&pageToken='+l.nextPageToken}
- for(const m of ids){const id='g'+m.id;if(S.expenses.some(e=>e.id===id)||S.deleted[id])continue;
-  const r=await(await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${m.id}?format=full`,{headers:H})).json();
-  const hd=n=>((r.payload.headers||[]).find(h=>h.name.toLowerCase()===n)||{}).value||'';
-  const dom=((hd('from').match(/@([^>\s]+)/)||[])[1]||'').toLowerCase();
-  if(!sn.some(x=>dom===x||dom.endsWith('.'+x)))continue;
-  const p=parseBank(bodyOf(r.payload).slice(0,4000),hd('subject'),+r.internalDate);
-  if(!p){skipped++;continue}
-  p.id=id;S.expenses.push(p);added++}
- skipNote=skipped?` ${skipped} bank emails were not debit alerts or could not be read.`:'';return added}
+ ids=ids.filter(m=>{const id='g'+m.id;return !c.seen[id]&&!S.deleted[id]&&!S.expenses.some(e=>e.id===id)});
+ const msgs=[];
+ for(let i=0;i<ids.length;i+=10)await Promise.all(ids.slice(i,i+10).map(async m=>{
+  const r=await(await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${m.id}?format=full`,{headers:H})).json();if(!r.payload)return;
+  const hd=n=>((r.payload.headers||[]).find(h=>h.name.toLowerCase()===n)||{}).value||'',dom=((hd('from').match(/@([^>\s]+)/)||[])[1]||'').toLowerCase();
+  if(sn.length&&!sn.some(x=>dom===x||dom.endsWith('.'+x)))return;
+  msgs.push({id:'g'+m.id,dom,sj:hd('subject'),body:bodyOf(r.payload).slice(0,4000),ms:+r.internalDate})}));
+ let added=0,viaAI=0,skipped=0,aiNote='';const log=[],cand=[],note=(w,m)=>{if(log.length<60)log.push({why:w,s:maskT(m.sj),b:maskT(m.body).slice(0,300)})};
+ for(const m of msgs){const p=parseBank(m.body,m.sj,m.ms);
+  if(p){p.id=m.id;S.expenses.push(p);added++;continue}
+  if(bankWhy==='no debit wording'&&/(?:rs\.?|inr|₹)\s*\d/i.test(m.sj+' '+m.body))cand.push(m);
+  else{skipped++;c.seen[m.id]=1;note(bankWhy,m)}}
+ if(cand.length){
+  if(c.aiMail&&c.akey){
+   try{for(let i=0;i<cand.length;i+=8){const part=cand.slice(i,i+8),
+     items=part.map((m,j)=>({i:j,from:m.dom,subject:maskAI(m.sj).slice(0,120),date:new Date(m.ms).toISOString().slice(0,10),text:maskAI(m.body).slice(0,1200)})),out=await aiExtract(items);
+     part.forEach((m,j)=>{const o=(out||[]).find(x=>x.i===j);c.seen[m.id]=1;
+      if(o&&o.expense&&+o.amount>0&&o.merchant){const mer=String(o.merchant).trim().slice(0,40),date=/^\d{4}-\d{2}-\d{2}$/.test(o.date||'')?o.date:new Date(m.ms).toISOString().slice(0,10);
+       S.expenses.push({id:m.id,date,merchant:mer,amount:+o.amount,category:categorize(mer),source:o.kind==='receipt'?'receipt':'ai',u:Date.now()});added++;viaAI++}
+      else{skipped++;note('AI: not an expense',m)}})}}
+   catch(e){aiNote=' AI reading failed: '+e.message+'.'}
+  }else{skipped+=cand.length;aiNote=` ${cand.length} emails may be expenses but need AI reading (turn it on in Smart categories).`;cand.forEach(m=>note('needs AI',m))}}
+ const dd=dedupeReceipts();added-=dd;c.skipLog=log;
+ const k=Object.keys(c.seen);if(k.length>4000)k.slice(0,k.length-4000).forEach(x=>delete c.seen[x]);save();
+ skipNote=(viaAI?` ${viaAI} read by AI.`:'')+(dd?` ${dd} duplicate receipts dropped.`:'')+(skipped?` ${skipped} emails skipped.`:'')+aiNote+(skipped?' See Sync tab.':'');return added}
 async function doSync(){const c=CFG();
  let u=c.url.trim().replace(/\/+$/,'');if(!/^https?:\/\//i.test(u))u='https://'+u;
  const r=await fetch(u+'/api/sync',{method:'POST',headers:{'Content-Type':'application/json','X-Token':c.token},body:JSON.stringify({expenses:S.expenses,deleted:S.deleted})});
@@ -251,7 +287,7 @@ async function aiRun(){const u=unknownList();if(!u.size)return 'No unknown merch
  save();return done+' of '+keys.length+' merchants categorized.'}
 let rmsg='';
 function applyKw(kw,cat){let n=0;S.expenses.forEach(e=>{const k=e.merchant.toLowerCase();if(k.includes(kw)){S.rules[k]=cat;if(e.category!==cat){e.category=cat;e.u=Date.now();n++}}});return n}
-register({id:'rules',title:'Rules',render(){
+register({id:'rules',title:'Rules',desk:true,render(){
  return `<div class="card"><h2>Add a rule</h2><p class="note">Any merchant containing the keyword goes to the category you choose, for existing expenses and future imports. Type a new category name to create it.</p>
  <div class="row"><label>Keyword<input id="rk" placeholder="instamart"></label>
  <label>Category<input id="rc" list="cl" placeholder="Groceries"><datalist id="cl">${S.cats.map(c=>`<option value="${esc(c)}">`).join('')}</datalist></label>
@@ -267,37 +303,48 @@ function fetchFlow(days){const c=CFG();
  gtoken().then(async t=>{try{msg='Working…';draw();const n=await gmailFetch(t,days);c.lastFetch=new Date().toLocaleString();c.lastN=n;save();
   let x='';if(c.akey){try{x=' '+await aiRun()}catch(e){x=' Categorizing failed: '+e.message}}
   if(c.url&&c.token)await doSync();msg=n+' new expenses added.'+skipNote+x}catch(e){msg='Problem: '+e.message}draw()},e=>{msg='Problem: '+e.message;draw()})}
-register({id:'sync',title:'Sync',render(){const c=CFG();
- return `<div class="card"><h2>Fetch from Gmail</h2><p class="note">Reads only debit alerts from the bank senders below (read-only) when you press the button. Mail from any other sender is ignored. Emails already imported are skipped.</p>
+register({id:'sync',title:'Sync',ptitle:'More',render(){const c=CFG(),P=isPhone();
+ return `<div class="card"><h2>Fetch from Gmail</h2><p class="note">Reads emails that look like payments (read-only) when you press the button, from any bank or shop. Emails already handled are skipped.</p>
  <label>Google client ID<input id="cid" value="${esc(c.cid||'')}" placeholder="xxxx.apps.googleusercontent.com"></label>
- <label style="margin-top:8px">Bank sender domains<input id="snd" value="${esc(c.senders||DEF_SND)}"></label>
+ ${P?'':`<label style="margin-top:8px">Limit to these sender domains (optional)<input id="snd" value="${esc(c.senders||'')}" placeholder="leave blank to read all senders"></label>`}
  <div class="row" style="margin-top:8px"><label>Look back<select id="days"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select></label>
- <button class="btn" id="gf">Fetch new emails</button></div></div>
- <div class="card"><h2>Smart categories (optional)</h2><p class="note">Sends only cleaned merchant names (no amounts, dates or email text) to Anthropic, once per merchant. Answers are remembered.</p>
+ <button class="btn" id="gf">Fetch new emails</button>${P?'':'<button class="btn ghost" id="rs">Re-check skipped emails</button>'}</div></div>
+ ${P?'':`<div class="card"><h2>Smart categories (optional)</h2><p class="note">Sends only cleaned merchant names (no amounts, dates or email text) to Anthropic, once per merchant. Answers are remembered.</p>
  <label>Anthropic API key<input id="ak" type="password" value="${esc(c.akey||'')}" placeholder="sk-ant-..."></label>
+ <label style="flex-direction:row;align-items:flex-start;gap:8px;margin-top:10px;font-size:13px"><input type="checkbox" id="am" style="width:auto;margin-top:3px" ${c.aiMail?'checked':''}><span>Let AI read masked email text to find expenses my rules cannot read. For those emails only, up to 1,200 characters are sent to Anthropic with card and account digits, phone and reference numbers, and email addresses masked. The sender domain and subject are included. Nothing is sent for emails my rules can already read, or for credits and refunds.</span></label>
  <p class="note">${(()=>{const u=[...unknownList().values()];return u.length?'Would send '+u.length+': '+esc(u.slice(0,12).join(', '))+(u.length>12?' and more':''):'No unknown merchants right now.'})()}</p>
- <button class="btn" id="ai">Categorize now</button></div>
+ <button class="btn" id="ai">Categorize now</button></div>`}
+ ${P?'':(()=>{const seen=new Set(),sm=(c.skipLog||[]).filter(x=>!seen.has(x.s)&&seen.add(x.s)).slice(0,6);
+  return sm.length?`<div class="card"><h2>Skipped bank emails</h2><p class="note">Digits and names are masked. These did not look like debit alerts, or could not be read.</p>${sm.map(x=>`<div class="rec" style="display:block"><b>${esc(x.s)}</b><div class="note">${esc(x.why)} · ${esc(x.b.slice(0,160))}</div></div>`).join('')}<button class="btn ghost" id="cp" style="margin-top:10px">Copy samples to share</button></div>`:''})()}
  <div class="card"><h2>Sync with Mac</h2><p class="note">${c.last?'Last synced '+esc(c.last)+'.':'Not synced yet.'}</p>
  <div class="row"><label>Mac address<input id="url" value="${esc(c.url||'')}" placeholder="https://your-mac.tailnet-name.ts.net"></label>
  <label>Sync token<input id="tok" type="password" value="${esc(c.token||'')}"></label></div>
  <div style="margin-top:8px"><button class="btn" id="sy">Sync now</button></div></div>
  <div class="note" id="msg" role="status">${esc(msg)}</div>`},
  bind(){const $=id=>document.getElementById(id);
-  [['cid','cid'],['url','url'],['tok','token'],['ak','akey'],['snd','senders']].forEach(([i,k])=>$(i).onchange=()=>{CFG()[k]=$(i).value.trim();save()});
+  [['cid','cid'],['url','url'],['tok','token'],['ak','akey'],['snd','senders']].forEach(([i,k])=>{const el=$(i);if(el)el.onchange=()=>{CFG()[k]=el.value.trim();save()}});
   const run=async fn=>{try{msg='Working…';$('msg').textContent=msg;msg=await fn();}catch(e){msg='Problem: '+e.message}draw()};
   $('gf').onclick=()=>{const c=CFG();c.cid=$('cid').value.trim();save();if(!c.cid){msg='Add your Google client ID first.';return draw()}
    gtoken().then(t=>run(async()=>{const n=await gmailFetch(t,$('days').value);c.lastFetch=new Date().toLocaleString();c.lastN=n;save();let x='';if(c.akey){try{x=' '+await aiRun()}catch(e){x=' Categorizing failed: '+e.message}}if(c.url&&c.token)await doSync();return n+' new expenses added.'+skipNote+x}),e=>run(async()=>{throw e}))};
-  $('ai').onclick=()=>{const c=CFG();c.akey=$('ak').value.trim();save();if(!c.akey){msg='Add your Anthropic API key first.';return draw()}run(async()=>{const m=await aiRun();if(c.url&&c.token)await doSync().catch(()=>{});return m})};
+  const cp=$('cp');if(cp)cp.onclick=()=>{const seen=new Set(),sm=(CFG().skipLog||[]).filter(x=>!seen.has(x.s)&&seen.add(x.s)).slice(0,6),t=sm.map(x=>`[${x.why}] ${x.s}\n${x.b}`).join('\n---\n');
+   navigator.clipboard.writeText(t).then(()=>{msg='Copied. Paste it into the chat.';draw()},()=>{msg='Could not copy automatically. Select the text above and copy it.';draw()})};
+  const am=$('am');if(am)am.onchange=()=>{CFG().aiMail=am.checked;save()};
+  const rs=$('rs');if(rs)rs.onclick=()=>{CFG().seen={};save();msg='Skipped emails will be checked again on the next fetch.';draw()};
+  const ai=$('ai');if(ai)ai.onclick=()=>{const c=CFG();c.akey=$('ak').value.trim();save();if(!c.akey){msg='Add your Anthropic API key first.';return draw()}run(async()=>{const m=await aiRun();if(c.url&&c.token)await doSync().catch(()=>{});return m})};
   $('sy').onclick=()=>{const c=CFG();if(!c.url||!c.token){msg='Add the Mac address and token first.';return draw()}run(async()=>{await doSync();return 'Synced with your Mac.'})};
  }});
 
 /* ---------- shell ---------- */
+const isPhone=()=>typeof matchMedia==='function'&&matchMedia('(max-width:759px)').matches;
+const vis=()=>MODULES.filter(m=>!(isPhone()&&m.desk));
 function draw(){
- document.getElementById('nav').innerHTML=MODULES.map(m=>`<button class="${m.id===active?'on':''}" data-t="${m.id}">${m.title}</button>`).join('');
+ if(!vis().some(m=>m.id===active))active='overview';
+ document.getElementById('nav').innerHTML=vis().map(m=>`<button class="${m.id===active?'on':''}" data-t="${m.id}">${isPhone()&&m.ptitle?m.ptitle:m.title}</button>`).join('');
  document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{active=b.dataset.t;draw()});
  const m=MODULES.find(x=>x.id===active);document.getElementById('view').innerHTML=m.render();m.bind&&m.bind();
 }
 loadG().catch(()=>{});
+if(typeof matchMedia==='function')matchMedia('(max-width:759px)').addEventListener('change',()=>draw());
 draw();
 </script>
 </body>
