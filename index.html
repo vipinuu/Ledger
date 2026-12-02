@@ -127,10 +127,22 @@ register({id:'overview',title:'Overview',render(){
   $('ovs').onclick=async()=>{const c=S.cfg||{};if(!c.url||!c.token){msg='Add the Mac address and token in the Sync tab.';return draw()}
    try{msg='Syncing…';draw();await doSync();msg='Synced with your Mac.'}catch(e){msg='Problem: '+e.message}draw()}}});
 
+let openMail=null,mailMsg='';
+function mailCard(){const e=openMail&&S.expenses.find(x=>x.id===openMail);if(!e)return '';
+ const c=S.cfg||{},m=e.mail,link=`https://mail.google.com/mail/u/${encodeURIComponent(c.gmailAddr||'0')}/#all/${e.id.slice(1)}`;
+ return `<div class="card" style="border-color:var(--acc)"><div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">Source email</h2><button class="x" id="mclose" aria-label="Close">✕</button></div>
+ <p class="note">${esc(e.merchant)} · ${inr(e.amount)} · ${e.date}</p>
+ ${m?`<div style="font-size:14px"><div><b>From</b> ${esc(m.f)}</div><div><b>Subject</b> ${esc(m.s)}</div><div><b>Received</b> ${esc(new Date(m.d).toLocaleString())}</div></div><div class="note" style="white-space:pre-wrap;margin-top:8px;max-height:200px;overflow:auto;border-left:3px solid var(--line);padding-left:10px">${esc(m.t)}</div>`:`<p class="note">The email text was not saved with this expense.</p><button class="btn ghost" id="mload">Load it from Gmail</button>`}
+ <p style="margin:10px 0 0"><a href="${link}" target="_blank" rel="noopener" style="color:var(--acc);font-weight:700">Open in Gmail</a></p>
+ ${mailMsg?`<p class="note" role="status">${esc(mailMsg)}</p>`:''}</div>`}
+async function loadMail(id,tok){const r=await(await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${id.slice(1)}?format=full`,{headers:{Authorization:'Bearer '+tok}})).json();
+ if(!r.payload)throw new Error('Email not found. It may have been deleted.');
+ const hd=n=>((r.payload.headers||[]).find(h=>h.name.toLowerCase()===n)||{}).value||'',e=S.expenses.find(x=>x.id===id);
+ e.mail={f:hd('from').slice(0,80),s:hd('subject'),d:new Date(+r.internalDate).toISOString(),t:bodyOf(r.payload).replace(/\\s+/g,' ').slice(0,500)};e.u=Date.now();save()}
 register({id:'expenses',title:'Expenses',render(){
  const opts=S.cats.map(c=>`<option>${esc(c)}</option>`).join('');
  const list=[...S.expenses].sort((a,b)=>b.date.localeCompare(a.date));
- return `<div class="card"><h2>Add an expense</h2><div class="row">
+ return `${mailCard()}<div class="card"><h2>Add an expense</h2><div class="row">
   <label>Date<input type="date" id="d" value="${today()}"></label>
   <label>Merchant<input id="m" placeholder="e.g. Swiggy"></label>
   <label>Amount (₹)<input id="a" type="number" min="0" step="0.01"></label>
@@ -140,16 +152,20 @@ register({id:'expenses',title:'Expenses',render(){
   <p class="note">Paste receipts or bank alerts (separate several with a line of ---). Amounts like ₹450, Rs. 1,299.00 or INR 80 are picked up.</p>
   <textarea id="em" placeholder="Your payment of Rs. 349.00 to Netflix on 12-11-2026 was successful."></textarea>
   <div class="row" style="margin-top:8px"><button class="btn" id="imp">Import expenses</button><span class="note" id="impmsg"></span></div></div>`}
- <div class="card"><h2>All expenses</h2>${list.length?`<div class="tw"><table><tr><th>Date</th><th>Merchant</th><th>Category</th><th style="text-align:right">Amount</th><th></th></tr>
+ <div class="card"><h2>All expenses</h2>${list.length?`<div class="tw"><table><tr><th>Date</th><th>Merchant</th><th>Category</th><th style="text-align:right">Amount</th><th></th><th></th></tr>
  ${list.map(e=>`<tr><td>${e.date}</td><td>${esc(e.merchant)}${e.source&&e.source!=='manual'?' <span class="note">('+({bank:'bank alert',ai:'AI',receipt:'receipt'}[e.source]||'email')+')</span>':''}</td>
  <td><select data-cat="${e.id}" style="width:auto;padding:3px 6px">${S.cats.map(c=>`<option${c===e.category?' selected':''}>${esc(c)}</option>`).join('')}</select></td>
- <td class="amt">${inr(e.amount)}</td><td><button class="x" data-del="${e.id}" aria-label="Delete">✕</button></td></tr>`).join('')}</table></div>`:'<div class="empty">Nothing here yet. Add an expense or import an email above.</div>'}</div>`},
+ <td class="amt">${inr(e.amount)}</td><td>${e.id[0]==='g'&&e.source!=='manual'?`<button class="btn ghost" data-mail="${e.id}" style="padding:4px 10px;min-height:0">Email</button>`:''}</td><td><button class="x" data-del="${e.id}" aria-label="Delete">✕</button></td></tr>`).join('')}</table></div>`:'<div class="empty">Nothing here yet. Add an expense or import an email above.</div>'}</div>`},
  bind(){
   const $=id=>document.getElementById(id);
   $('add').onclick=()=>{const m=$('m').value.trim(),a=parseFloat($('a').value);if(!m||!(a>0))return $('m').focus();
    S.expenses.push({id:uid(),date:$('d').value||today(),merchant:m,amount:a,category:$('c').value||categorize(m),source:'manual',u:Date.now()});save();draw()};
   const ib=$('imp');if(ib)ib.onclick=()=>{const r=parseEmails($('em').value);if(!r.length){$('impmsg').textContent='No amounts found. Check the text includes ₹, Rs or INR.';return}
    S.expenses.push(...r);save();draw()};
+  document.querySelectorAll('[data-mail]').forEach(b=>b.onclick=()=>{openMail=b.dataset.mail;mailMsg='';draw();window.scrollTo(0,0)});
+  const mc=$('mclose');if(mc)mc.onclick=()=>{openMail=null;mailMsg='';draw()};
+  const ml=$('mload');if(ml)ml.onclick=()=>{if(!CFG().cid){mailMsg='Add your Google client ID in the Sync tab first.';return draw()}
+   gtoken().then(async t=>{try{await loadMail(openMail,t);mailMsg=''}catch(e){mailMsg='Problem: '+e.message}draw()},e=>{mailMsg='Problem: '+e.message;draw()})};
   document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{S.deleted[b.dataset.del]=Date.now();S.expenses=S.expenses.filter(e=>e.id!==b.dataset.del);save();draw()});
   document.querySelectorAll('[data-cat]').forEach(s=>s.onchange=()=>{const e=S.expenses.find(x=>x.id===s.dataset.cat);e.category=s.value;e.u=Date.now();S.rules[e.merchant.toLowerCase()]=s.value;save();draw()});
  }});
@@ -232,8 +248,10 @@ function dedupeReceipts(){let n=0;const bank=S.expenses.filter(e=>e.source==='ba
  S.expenses=S.expenses.filter(e=>{if(e.source!=='receipt')return true;const t=new Date(e.date).getTime();
   const dup=bank.some(b=>Math.abs(b.amount-e.amount)<0.01&&Math.abs(new Date(b.date).getTime()-t)<=129600000);
   if(dup){S.deleted[e.id]=Date.now();n++}return !dup});return n}
+const mailOf=m=>({f:m.from,s:m.sj,d:new Date(m.ms).toISOString(),t:m.body.replace(/\s+/g,' ').slice(0,500)});
 async function gmailFetch(tok,days){
  const sn=sndList(),c=CFG(),H={Authorization:'Bearer '+tok};c.seen=c.seen||{};
+ try{const pr=await(await fetch('https://gmail.googleapis.com/gmail/v1/users/me/profile',{headers:H})).json();if(pr.emailAddress)c.gmailAddr=pr.emailAddress}catch(e){}
  const kw='(debited OR spent OR payment OR paid OR purchase OR transaction OR UPI OR receipt OR invoice OR "order confirmed" OR subscription)';
  const q=encodeURIComponent(`${sn.length?'from:('+sn.join(' OR ')+')':kw+' -category:promotions -category:social'} newer_than:${days}d`);
  let ids=[],pg='';
@@ -245,10 +263,10 @@ async function gmailFetch(tok,days){
   const r=await(await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${m.id}?format=full`,{headers:H})).json();if(!r.payload)return;
   const hd=n=>((r.payload.headers||[]).find(h=>h.name.toLowerCase()===n)||{}).value||'',dom=((hd('from').match(/@([^>\s]+)/)||[])[1]||'').toLowerCase();
   if(sn.length&&!sn.some(x=>dom===x||dom.endsWith('.'+x)))return;
-  msgs.push({id:'g'+m.id,dom,sj:hd('subject'),body:bodyOf(r.payload).slice(0,4000),ms:+r.internalDate})}));
+  msgs.push({id:'g'+m.id,dom,from:hd('from').slice(0,80),sj:hd('subject'),body:bodyOf(r.payload).slice(0,4000),ms:+r.internalDate})}));
  let added=0,viaAI=0,skipped=0,aiNote='';const log=[],cand=[],note=(w,m)=>{if(log.length<150)log.push({why:w,amt:/(?:rs\.?|inr|₹)\s*\d/i.test(m.sj+' '+m.body),s:maskT(m.sj),b:maskT(m.body).slice(0,300)})};
  for(const m of msgs){const p=parseBank(m.body,m.sj,m.ms);
-  if(p){p.id=m.id;S.expenses.push(p);added++;continue}
+  if(p){p.id=m.id;p.mail=mailOf(m);S.expenses.push(p);added++;continue}
   if(bankWhy==='no debit wording'&&/(?:rs\.?|inr|₹)\s*\d/i.test(m.sj+' '+m.body))cand.push(m);
   else{skipped++;c.seen[m.id]=1;note(bankWhy,m)}}
  if(cand.length){
@@ -257,7 +275,7 @@ async function gmailFetch(tok,days){
      items=part.map((m,j)=>({i:j,from:m.dom,subject:maskAI(m.sj).slice(0,120),date:new Date(m.ms).toISOString().slice(0,10),text:maskAI(m.body).slice(0,1200)})),out=await aiExtract(items);
      part.forEach((m,j)=>{const o=(out||[]).find(x=>x.i===j);c.seen[m.id]=1;
       if(o&&o.expense&&+o.amount>0&&o.merchant){const mer=String(o.merchant).trim().slice(0,40),date=/^\d{4}-\d{2}-\d{2}$/.test(o.date||'')?o.date:new Date(m.ms).toISOString().slice(0,10);
-       S.expenses.push({id:m.id,date,merchant:mer,amount:+o.amount,category:categorize(mer),source:o.kind==='receipt'?'receipt':'ai',u:Date.now()});added++;viaAI++}
+       S.expenses.push({id:m.id,date,merchant:mer,amount:+o.amount,category:categorize(mer),source:o.kind==='receipt'?'receipt':'ai',mail:mailOf(m),u:Date.now()});added++;viaAI++}
       else{skipped++;note('AI: not an expense',m)}})}}
    catch(e){aiNote=' AI reading failed: '+e.message+'.'}
   }else{skipped+=cand.length;aiNote=` ${cand.length} emails may be expenses but need AI reading (turn it on in Smart categories).`;cand.forEach(m=>note('needs AI',m))}}
