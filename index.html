@@ -66,7 +66,7 @@ td.amt{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
 <script>
 /* ---------- storage ---------- */
 const KEY='ledger-v2';
-let S={expenses:[],goals:[],rules:{},deleted:{},cfg:{},kwRules:[],subsOff:{},subsOn:{},cats:['Food','Groceries','Transport','Shopping','Bills & Utilities','Subscriptions','Health','Entertainment','Travel','Other']};
+let S={expenses:[],goals:[],rules:{},deleted:{},cfg:{},kwRules:[],amtRules:{},subsOff:{},subsOn:{},cats:['Food','Groceries','Transport','Shopping','Bills & Utilities','Subscriptions','Health','Entertainment','Travel','Other']};
 try{const r=localStorage.getItem(KEY);if(r)S=Object.assign(S,JSON.parse(r))}catch(e){}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 const uid=()=>Math.random().toString(36).slice(2,9);
@@ -80,7 +80,8 @@ const KW={Food:['swiggy','zomato','restaurant','cafe','dominos','kfc','mcdonald'
 Transport:['uber','ola','rapido','irctc','fuel','petrol','metro','redbus'],Shopping:['amazon','flipkart','myntra','ajio','nykaa'],
 'Bills & Utilities':['electricity','kseb','bsnl','jio','airtel','vi ','broadband','water bill','gas'],Subscriptions:['netflix','spotify','prime','hotstar','youtube','icloud','google one','chatgpt','claude','subscription'],
 Health:['pharmacy','apollo','hospital','clinic','medplus','1mg'],Entertainment:['bookmyshow','pvr','inox'],Travel:['makemytrip','goibibo','airbnb','indigo','hotel']};
-function categorize(m){const k=m.toLowerCase();if(S.rules[k])return S.rules[k];
+function categorize(m,amt){const k=m.toLowerCase();if(amt!=null&&S.amtRules){const a=S.amtRules[k+'|'+(+amt).toFixed(2)];if(a)return a}
+ if(S.rules[k])return S.rules[k];
  for(const r of S.kwRules||[])if(k.includes(r.kw))return r.cat;
  for(const c in KW)if(KW[c].some(w=>k.includes(w)))return c;return 'Other'}
 
@@ -94,7 +95,7 @@ function parseEmails(txt){
   let merchant=(m?m[1]:subj?subj[1]:b.split('\n')[0]).trim().slice(0,30);
   const dm=b.match(/(\d{4}-\d{2}-\d{2})/)||null;let date=dm?dm[1]:today();
   const d2=b.match(/(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})/);if(d2)date=`${d2[3]}-${d2[2].padStart(2,'0')}-${d2[1].padStart(2,'0')}`;
-  return{id:uid(),date,merchant,amount,category:categorize(merchant),source:'email',u:Date.now()}}).filter(Boolean)}
+  return{id:uid(),date,merchant,amount,category:categorize(merchant,amount),source:'email',u:Date.now()}}).filter(Boolean)}
 
 /* ---------- feature modules: add a new one by pushing to this list ---------- */
 const MODULES=[];
@@ -127,6 +128,15 @@ register({id:'overview',title:'Overview',render(){
   $('ovs').onclick=async()=>{const c=S.cfg||{};if(!c.url||!c.token){msg='Add the Mac address and token in the Sync tab.';return draw()}
    try{msg='Syncing…';draw();await doSync();msg='Synced with your Mac.'}catch(e){msg='Problem: '+e.message}draw()}}});
 
+const normCat=v=>{v=(v||'').trim();if(!v)return '';v=S.cats.find(c=>c.toLowerCase()===v.toLowerCase())||v;if(!S.cats.includes(v))S.cats.push(v);return v};
+let expMsg='';
+function setCat(e,val){val=normCat(val);if(!val)return false;
+ const k=e.merchant.toLowerCase(),f=x=>x.amount.toFixed(2);
+ e.category=val;e.manual=1;e.u=Date.now();S.amtRules[k+'|'+f(e)]=val;
+ const mine=S.expenses.filter(x=>x.merchant.toLowerCase()===k),same=mine.filter(x=>f(x)===f(e)).length,amtOnly=same>=2&&mine.some(x=>f(x)!==f(e));
+ const clash=mine.some(x=>x!==e&&x.manual&&x.category!==val&&f(x)!==f(e));
+ if(clash)delete S.rules[k];else if(!amtOnly)S.rules[k]=val;
+ let n=0;S.expenses.forEach(x=>{if(x!==e&&!x.manual&&x.merchant.toLowerCase()===k&&x.category!==val&&(f(x)===f(e)||(!clash&&!amtOnly&&x.category==='Other'))){x.category=val;x.u=Date.now();n++}});return n}
 let openMail=null,mailMsg='';
 function mailCard(){const e=openMail&&S.expenses.find(x=>x.id===openMail);if(!e)return '';
  const c=S.cfg||{},m=e.mail,link=`https://mail.google.com/mail/u/${encodeURIComponent(c.gmailAddr||'0')}/#all/${e.id.slice(1)}`;
@@ -146,20 +156,20 @@ register({id:'expenses',title:'Expenses',render(){
   <label>Date<input type="date" id="d" value="${today()}"></label>
   <label>Merchant<input id="m" placeholder="e.g. Swiggy"></label>
   <label>Amount (₹)<input id="a" type="number" min="0" step="0.01"></label>
-  <label>Category<select id="c"><option value="">Auto</option>${opts}</select></label>
+  <label>Category<input id="c" list="catlist" placeholder="Auto" autocomplete="off"><datalist id="catlist">${S.cats.map(c=>`<option value="${esc(c)}">`).join('')}</datalist></label>
   <button class="btn" id="add">Add expense</button></div></div>
  ${isPhone()?'':`<div class="card"><h2>Import from email</h2>
   <p class="note">Paste receipts or bank alerts (separate several with a line of ---). Amounts like ₹450, Rs. 1,299.00 or INR 80 are picked up.</p>
   <textarea id="em" placeholder="Your payment of Rs. 349.00 to Netflix on 12-11-2026 was successful."></textarea>
   <div class="row" style="margin-top:8px"><button class="btn" id="imp">Import expenses</button><span class="note" id="impmsg"></span></div></div>`}
- <div class="card"><h2>All expenses</h2>${list.length?`<div class="tw"><table><tr><th>Date</th><th>Merchant</th><th>Category</th><th style="text-align:right">Amount</th><th></th><th></th></tr>
+ <div class="card"><h2>All expenses</h2>${expMsg?`<p class="note" role="status">${esc(expMsg)}</p>`:''}${list.length?`<div class="tw"><table><tr><th>Date</th><th>Merchant</th><th>Category</th><th style="text-align:right">Amount</th><th></th><th></th></tr>
  ${list.map(e=>`<tr><td>${e.date}</td><td>${esc(e.merchant)}${e.source&&e.source!=='manual'?' <span class="note">('+({bank:'bank alert',ai:'AI',receipt:'receipt'}[e.source]||'email')+')</span>':''}</td>
- <td><select data-cat="${e.id}" style="width:auto;padding:3px 6px">${S.cats.map(c=>`<option${c===e.category?' selected':''}>${esc(c)}</option>`).join('')}</select></td>
+ <td><input data-cat="${e.id}" list="catlist" value="${esc(e.category)}" onfocus="this.select()" autocomplete="off" style="width:140px;padding:4px 8px"></td>
  <td class="amt">${inr(e.amount)}</td><td>${e.id[0]==='g'&&e.source!=='manual'?`<button class="btn ghost" data-mail="${e.id}" style="padding:4px 10px;min-height:0">Email</button>`:''}</td><td><button class="x" data-del="${e.id}" aria-label="Delete">✕</button></td></tr>`).join('')}</table></div>`:'<div class="empty">Nothing here yet. Add an expense or import an email above.</div>'}</div>`},
  bind(){
   const $=id=>document.getElementById(id);
   $('add').onclick=()=>{const m=$('m').value.trim(),a=parseFloat($('a').value);if(!m||!(a>0))return $('m').focus();
-   S.expenses.push({id:uid(),date:$('d').value||today(),merchant:m,amount:a,category:$('c').value||categorize(m),source:'manual',u:Date.now()});save();draw()};
+   S.expenses.push({id:uid(),date:$('d').value||today(),merchant:m,amount:a,category:normCat($('c').value)||categorize(m,a),manual:$('c').value.trim()?1:0,source:'manual',u:Date.now()});save();draw()};
   const ib=$('imp');if(ib)ib.onclick=()=>{const r=parseEmails($('em').value);if(!r.length){$('impmsg').textContent='No amounts found. Check the text includes ₹, Rs or INR.';return}
    S.expenses.push(...r);save();draw()};
   document.querySelectorAll('[data-mail]').forEach(b=>b.onclick=()=>{openMail=b.dataset.mail;mailMsg='';draw();window.scrollTo(0,0)});
@@ -167,7 +177,8 @@ register({id:'expenses',title:'Expenses',render(){
   const ml=$('mload');if(ml)ml.onclick=()=>{if(!CFG().cid){mailMsg='Add your Google client ID in the Sync tab first.';return draw()}
    gtoken().then(async t=>{try{await loadMail(openMail,t);mailMsg=''}catch(e){mailMsg='Problem: '+e.message}draw()},e=>{mailMsg='Problem: '+e.message;draw()})};
   document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{S.deleted[b.dataset.del]=Date.now();S.expenses=S.expenses.filter(e=>e.id!==b.dataset.del);save();draw()});
-  document.querySelectorAll('[data-cat]').forEach(s=>s.onchange=()=>{const e=S.expenses.find(x=>x.id===s.dataset.cat);e.category=s.value;e.u=Date.now();S.rules[e.merchant.toLowerCase()]=s.value;save();draw()});
+  document.querySelectorAll('[data-cat]').forEach(s=>s.onchange=()=>{const e=S.expenses.find(x=>x.id===s.dataset.cat),n=setCat(e,s.value);if(n===false)return draw();
+   expMsg=n?`Category saved. ${n} similar expense${n===1?'':'s'} updated.`:'Category saved. Future payments of this amount to this merchant will follow it.';save();draw()});
  }});
 
 register({id:'subs',title:'Subscriptions',desk:true,render(){
@@ -215,6 +226,7 @@ function gtoken(){return new Promise((res,rej)=>{if(!(window.google&&google.acco
  google.accounts.oauth2.initTokenClient({client_id:CFG().cid,scope:'https://www.googleapis.com/auth/gmail.readonly',
  callback:r=>r.access_token?res(r.access_token):rej(new Error(r.error||'Sign-in cancelled'))}).requestAccessToken()})}
 let skipNote='';
+const trustList=()=>(CFG().trusted===undefined?'alerts@hdfcbank.bank.in':CFG().trusted).split(/[\s,]+/).map(x=>x.trim().toLowerCase()).filter(Boolean);
 const sndList=()=>(CFG().senders||'').split(/[\s,]+/).map(x=>x.trim().toLowerCase()).filter(Boolean);
 let bankWhy='';
 const maskT=t=>String(t).replace(/\s+/g,' ').replace(/\S+@\S+/g,'[vpa]').replace(/\d/g,'#').replace(/\b(Dear|Hi|Hello)\s+[A-Za-z.]+(\s+[A-Za-z.]+)?/gi,'$1 [name]');
@@ -232,7 +244,7 @@ function parseBank(body,sj,ms){
  let date=new Date(ms).toISOString().slice(0,10),d=t.match(/(\d{1,2})[-\/](\d{1,2})[-\/](\d{2,4})/);
  if(d)date=`${d[3].length===2?'20'+d[3]:d[3]}-${d[2].padStart(2,'0')}-${d[1].padStart(2,'0')}`;
  else if(d=t.match(/(\d{1,2})\s+([A-Za-z]{3})[a-z]*,?\s+(\d{4})/)){const i=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(d[2].toLowerCase());if(i>=0)date=`${d[3]}-${String(i+1).padStart(2,'0')}-${d[1].padStart(2,'0')}`}
- return{id:'',date,merchant:mer,amount:parseFloat(a[1].replace(/,/g,'')),category:categorize(mer),source:'bank',u:Date.now()}}
+ const amt=parseFloat(a[1].replace(/,/g,''));return{id:'',date,merchant:mer,amount:amt,category:categorize(mer,amt),source:'bank',u:Date.now()}}
 /*END parseBank*/
 const maskAI=t=>{const keep=[],hold=x=>'\u0001'+(keep.push(x)-1)+'\u0001';
  t=String(t).replace(/\s+/g,' ').replace(/(?:rs\.?|inr|₹)\s*[\d,]+(?:\.\d{1,2})?/gi,hold).replace(/\d{1,2}[-\/]\d{1,2}[-\/]\d{2,4}|\d{1,2}\s+[A-Za-z]{3}[a-z]*,?\s+\d{4}|\d{4}-\d{2}-\d{2}/g,hold)
@@ -263,6 +275,8 @@ async function gmailFetch(tok,days){
   const r=await(await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${m.id}?format=full`,{headers:H})).json();if(!r.payload)return;
   const hd=n=>((r.payload.headers||[]).find(h=>h.name.toLowerCase()===n)||{}).value||'',dom=((hd('from').match(/@([^>\s]+)/)||[])[1]||'').toLowerCase();
   if(sn.length&&!sn.some(x=>dom===x||dom.endsWith('.'+x)))return;
+  const addr=(hd('from').match(/[\w.+-]+@[\w.-]+/)||[''])[0].toLowerCase(),tr=trustList();
+  if(tr.length&&!tr.includes(addr)&&tr.some(t=>{const b=(t.split('@')[1]||'').split('.')[0];return b&&dom.includes(b)})){c.seen['g'+m.id]=1;return}
   msgs.push({id:'g'+m.id,dom,from:hd('from').slice(0,80),sj:hd('subject'),body:bodyOf(r.payload).slice(0,4000),ms:+r.internalDate})}));
  let added=0,viaAI=0,skipped=0,aiNote='';const log=[],cand=[],note=(w,m)=>{if(log.length<150)log.push({why:w,amt:/(?:rs\.?|inr|₹)\s*\d/i.test(m.sj+' '+m.body),s:maskT(m.sj),b:maskT(m.body).slice(0,300)})};
  for(const m of msgs){const p=parseBank(m.body,m.sj,m.ms);
@@ -275,7 +289,7 @@ async function gmailFetch(tok,days){
      items=part.map((m,j)=>({i:j,from:m.dom,subject:maskAI(m.sj).slice(0,120),date:new Date(m.ms).toISOString().slice(0,10),text:maskAI(m.body).slice(0,1200)})),out=await aiExtract(items);
      part.forEach((m,j)=>{const o=(out||[]).find(x=>x.i===j);c.seen[m.id]=1;
       if(o&&o.expense&&+o.amount>0&&o.merchant){const mer=String(o.merchant).trim().slice(0,40),date=/^\d{4}-\d{2}-\d{2}$/.test(o.date||'')?o.date:new Date(m.ms).toISOString().slice(0,10);
-       S.expenses.push({id:m.id,date,merchant:mer,amount:+o.amount,category:categorize(mer),source:o.kind==='receipt'?'receipt':'ai',mail:mailOf(m),u:Date.now()});added++;viaAI++}
+       S.expenses.push({id:m.id,date,merchant:mer,amount:+o.amount,category:categorize(mer,+o.amount),source:o.kind==='receipt'?'receipt':'ai',mail:mailOf(m),u:Date.now()});added++;viaAI++}
       else{skipped++;note('AI: not an expense',m)}})}}
    catch(e){aiNote=' AI reading failed: '+e.message+'.'}
   }else{skipped+=cand.length;aiNote=` ${cand.length} emails may be expenses but need AI reading (turn it on in Smart categories).`;cand.forEach(m=>note('needs AI',m))}}
@@ -310,11 +324,13 @@ register({id:'rules',title:'Rules',desk:true,render(){
  <div class="row"><label>Keyword<input id="rk" placeholder="instamart"></label>
  <label>Category<input id="rc" list="cl" placeholder="Groceries"><datalist id="cl">${S.cats.map(c=>`<option value="${esc(c)}">`).join('')}</datalist></label>
  <button class="btn" id="ra">Add rule</button></div><div class="note" role="status">${esc(rmsg)}</div></div>
+ <div class="card"><h2>Learned patterns</h2><p class="note">When you set a category, the app remembers the merchant and amount, and applies it to matching expenses now and later.</p>${Object.keys(S.amtRules||{}).length?Object.entries(S.amtRules).map(([k,v])=>{const [mm,aa]=k.split('|');return `<div class="rec"><span>${esc(mm)} · ${inr(+aa)} → <span class="tag">${esc(v)}</span></span><button class="x" data-pd="${esc(k)}" aria-label="Forget pattern">✕</button></div>`}).join(''):'<div class="empty">None yet. Change a category in the Expenses tab to teach one.</div>'}</div>
  <div class="card"><h2>Your rules</h2>${(S.kwRules||[]).length?S.kwRules.map((r,i)=>`<div class="rec"><span>Contains <b>${esc(r.kw)}</b> → <span class="tag">${esc(r.cat)}</span></span><button class="x" data-rd="${i}" aria-label="Delete rule">✕</button></div>`).join(''):'<div class="empty">No rules yet. Example: keyword instamart, category Groceries.</div>'}</div>`},
  bind(){const $=id=>document.getElementById(id);
   $('ra').onclick=()=>{const kw=$('rk').value.trim().toLowerCase();let cat=$('rc').value.trim();if(!kw||!cat){rmsg='Enter both a keyword and a category.';return draw()}
    cat=S.cats.find(c=>c.toLowerCase()===cat.toLowerCase())||cat;if(!S.cats.includes(cat))S.cats.push(cat);
    S.kwRules=(S.kwRules||[]).filter(r=>r.kw!==kw);S.kwRules.push({kw,cat});const n=applyKw(kw,cat);save();rmsg=`Rule added. ${n} existing expense${n===1?'':'s'} updated.`;draw()};
+  document.querySelectorAll('[data-pd]').forEach(b=>b.onclick=()=>{delete S.amtRules[b.dataset.pd];save();rmsg='Pattern forgotten. Expenses already categorized keep their category.';draw()});
   document.querySelectorAll('[data-rd]').forEach(b=>b.onclick=()=>{S.kwRules.splice(+b.dataset.rd,1);save();rmsg='Rule removed. Expenses already categorized keep their category.';draw()})}});
 function fetchFlow(days){const c=CFG();
  if(!c.cid){msg='Add your Google client ID in the Sync tab first.';return draw()}
@@ -324,7 +340,7 @@ function fetchFlow(days){const c=CFG();
 register({id:'sync',title:'Sync',ptitle:'More',render(){const c=CFG(),P=isPhone();
  return `<div class="card"><h2>Fetch from Gmail</h2><p class="note">Reads emails that look like payments (read-only) when you press the button, from any bank or shop. Emails already handled are skipped.</p>
  <label>Google client ID<input id="cid" value="${esc(c.cid||'')}" placeholder="xxxx.apps.googleusercontent.com"></label>
- ${P?'':`<label style="margin-top:8px">Limit to these sender domains (optional)<input id="snd" value="${esc(c.senders||'')}" placeholder="leave blank to read all senders"></label>`}
+ ${P?'':`<label style="margin-top:8px">Limit to these sender domains (optional)<input id="snd" value="${esc(c.senders||'')}" placeholder="leave blank to read all senders"></label><label style="margin-top:8px">Trusted alert addresses (exact)<input id="trs" value="${esc(c.trusted===undefined?'alerts@hdfcbank.bank.in':c.trusted)}"></label><p class="note">For a bank listed here, only mail from the exact address is read. Offers and newsletters from that bank's other addresses are ignored.</p>`}
  <div class="row" style="margin-top:8px"><label>Look back<select id="days"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select></label>
  <button class="btn" id="gf">Fetch new emails</button>${P?'':'<button class="btn ghost" id="rs">Re-check skipped emails</button>'}</div></div>
  ${P?'':`<div class="card"><h2>Smart categories (optional)</h2><p class="note">Sends only cleaned merchant names (no amounts, dates or email text) to Anthropic, once per merchant. Answers are remembered.</p>
@@ -340,7 +356,7 @@ register({id:'sync',title:'Sync',ptitle:'More',render(){const c=CFG(),P=isPhone(
  <div style="margin-top:8px"><button class="btn" id="sy">Sync now</button></div></div>
  <div class="note" id="msg" role="status">${esc(msg)}</div>`},
  bind(){const $=id=>document.getElementById(id);
-  [['cid','cid'],['url','url'],['tok','token'],['ak','akey'],['snd','senders']].forEach(([i,k])=>{const el=$(i);if(el)el.onchange=()=>{CFG()[k]=el.value.trim();save()}});
+  [['cid','cid'],['url','url'],['tok','token'],['ak','akey'],['snd','senders'],['trs','trusted']].forEach(([i,k])=>{const el=$(i);if(el)el.onchange=()=>{CFG()[k]=el.value.trim();save()}});
   const run=async fn=>{try{msg='Working…';$('msg').textContent=msg;msg=await fn();}catch(e){msg='Problem: '+e.message}draw()};
   $('gf').onclick=()=>{const c=CFG();c.cid=$('cid').value.trim();save();if(!c.cid){msg='Add your Google client ID first.';return draw()}
    gtoken().then(t=>run(async()=>{const n=await gmailFetch(t,$('days').value);c.lastFetch=new Date().toLocaleString();c.lastN=n;save();let x='';if(c.akey){try{x=' '+await aiRun()}catch(e){x=' Categorizing failed: '+e.message}}if(c.url&&c.token)await doSync();return n+' new expenses added.'+skipNote+x}),e=>run(async()=>{throw e}))};
