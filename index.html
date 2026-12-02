@@ -130,13 +130,15 @@ register({id:'overview',title:'Overview',render(){
 
 const normCat=v=>{v=(v||'').trim();if(!v)return '';v=S.cats.find(c=>c.toLowerCase()===v.toLowerCase())||v;if(!S.cats.includes(v))S.cats.push(v);return v};
 let expMsg='';
-function setCat(e,val){val=normCat(val);if(!val)return false;
- const k=e.merchant.toLowerCase(),f=x=>x.amount.toFixed(2);
- e.category=val;e.manual=1;e.u=Date.now();S.amtRules[k+'|'+f(e)]=val;
- const mine=S.expenses.filter(x=>x.merchant.toLowerCase()===k),same=mine.filter(x=>f(x)===f(e)).length,amtOnly=same>=2&&mine.some(x=>f(x)!==f(e));
- const clash=mine.some(x=>x!==e&&x.manual&&x.category!==val&&f(x)!==f(e));
- if(clash)delete S.rules[k];else if(!amtOnly)S.rules[k]=val;
- let n=0;S.expenses.forEach(x=>{if(x!==e&&!x.manual&&x.merchant.toLowerCase()===k&&x.category!==val&&(f(x)===f(e)||(!clash&&!amtOnly&&x.category==='Other'))){x.category=val;x.u=Date.now();n++}});return n}
+let pend=null;
+function setCat(e,val){val=normCat(val);if(!val)return false;e.category=val;e.manual=1;e.u=Date.now();pend={id:e.id,val};return true}
+const sim=(e,val,amt)=>{const k=e.merchant.toLowerCase();return S.expenses.filter(x=>x!==e&&!x.manual&&x.merchant.toLowerCase()===k&&x.category!==val&&(!amt||x.amount.toFixed(2)===e.amount.toFixed(2)))};
+function applyPend(mode){const e=S.expenses.find(x=>x.id===pend.id);if(!e){pend=null;return 0}const val=pend.val,k=e.merchant.toLowerCase(),list=sim(e,val,mode==='amt');
+ if(mode==='amt')S.amtRules[k+'|'+e.amount.toFixed(2)]=val;else S.rules[k]=val;
+ list.forEach(x=>{x.category=val;x.u=Date.now()});pend=null;return list.length}
+function pendCard(){const e=pend&&S.expenses.find(x=>x.id===pend.id);if(!e)return '';
+ const a=sim(e,pend.val,true).length,m=sim(e,pend.val,false).length;
+ return `<div class="card" style="border-color:var(--acc)"><b>Saved for this expense only.</b><p class="note">Should the app also follow this category for other payments to ${esc(e.merchant)}, now and in future imports?</p><div class="row"><button class="btn ghost" data-ap="amt">Same amount (${inr(e.amount)})${a?' · '+a+' more now':''}</button><button class="btn ghost" data-ap="mer">Everything from this merchant${m?' · '+m+' more now':''}</button><button class="btn ghost" data-ap="no">Only this one</button></div></div>`}
 let openMail=null,mailMsg='';
 function mailCard(){const e=openMail&&S.expenses.find(x=>x.id===openMail);if(!e)return '';
  const c=S.cfg||{},m=e.mail,link=`https://mail.google.com/mail/u/${encodeURIComponent(c.gmailAddr||'0')}/#all/${e.id.slice(1)}`;
@@ -152,7 +154,7 @@ async function loadMail(id,tok){const r=await(await fetch(`https://gmail.googlea
 register({id:'expenses',title:'Expenses',render(){
  const opts=S.cats.map(c=>`<option>${esc(c)}</option>`).join('');
  const list=[...S.expenses].sort((a,b)=>b.date.localeCompare(a.date));
- return `${mailCard()}<div class="card"><h2>Add an expense</h2><div class="row">
+ return `${pendCard()}${mailCard()}<div class="card"><h2>Add an expense</h2><div class="row">
   <label>Date<input type="date" id="d" value="${today()}"></label>
   <label>Merchant<input id="m" placeholder="e.g. Swiggy"></label>
   <label>Amount (₹)<input id="a" type="number" min="0" step="0.01"></label>
@@ -177,8 +179,8 @@ register({id:'expenses',title:'Expenses',render(){
   const ml=$('mload');if(ml)ml.onclick=()=>{if(!CFG().cid){mailMsg='Add your Google client ID in the Sync tab first.';return draw()}
    gtoken().then(async t=>{try{await loadMail(openMail,t);mailMsg=''}catch(e){mailMsg='Problem: '+e.message}draw()},e=>{mailMsg='Problem: '+e.message;draw()})};
   document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{S.deleted[b.dataset.del]=Date.now();S.expenses=S.expenses.filter(e=>e.id!==b.dataset.del);save();draw()});
-  document.querySelectorAll('[data-cat]').forEach(s=>s.onchange=()=>{const e=S.expenses.find(x=>x.id===s.dataset.cat),n=setCat(e,s.value);if(n===false)return draw();
-   expMsg=n?`Category saved. ${n} similar expense${n===1?'':'s'} updated.`:'Category saved. Future payments of this amount to this merchant will follow it.';save();draw()});
+  document.querySelectorAll('[data-cat]').forEach(s=>s.onchange=()=>{const e=S.expenses.find(x=>x.id===s.dataset.cat);if(!setCat(e,s.value))return draw();expMsg='';save();draw();window.scrollTo(0,0)});
+  document.querySelectorAll('[data-ap]').forEach(b=>b.onclick=()=>{if(b.dataset.ap==='no')pend=null;else{const n=applyPend(b.dataset.ap);expMsg=n?`${n} other expense${n===1?'':'s'} updated. Future ones will follow it.`:'Saved. Future ones will follow it.'}save();draw()});
  }});
 
 register({id:'subs',title:'Subscriptions',desk:true,render(){
@@ -324,12 +326,14 @@ register({id:'rules',title:'Rules',desk:true,render(){
  <div class="row"><label>Keyword<input id="rk" placeholder="instamart"></label>
  <label>Category<input id="rc" list="cl" placeholder="Groceries"><datalist id="cl">${S.cats.map(c=>`<option value="${esc(c)}">`).join('')}</datalist></label>
  <button class="btn" id="ra">Add rule</button></div><div class="note" role="status">${esc(rmsg)}</div></div>
+ <div class="card"><h2>Merchant memory</h2><p class="note">Categories the app follows for a whole merchant. ${Object.keys(S.rules||{}).length} remembered. Forgetting them does not change existing expenses.</p><button class="btn ghost" id="fm">Forget merchant memory</button></div>
  <div class="card"><h2>Learned patterns</h2><p class="note">When you set a category, the app remembers the merchant and amount, and applies it to matching expenses now and later.</p>${Object.keys(S.amtRules||{}).length?Object.entries(S.amtRules).map(([k,v])=>{const [mm,aa]=k.split('|');return `<div class="rec"><span>${esc(mm)} · ${inr(+aa)} → <span class="tag">${esc(v)}</span></span><button class="x" data-pd="${esc(k)}" aria-label="Forget pattern">✕</button></div>`}).join(''):'<div class="empty">None yet. Change a category in the Expenses tab to teach one.</div>'}</div>
  <div class="card"><h2>Your rules</h2>${(S.kwRules||[]).length?S.kwRules.map((r,i)=>`<div class="rec"><span>Contains <b>${esc(r.kw)}</b> → <span class="tag">${esc(r.cat)}</span></span><button class="x" data-rd="${i}" aria-label="Delete rule">✕</button></div>`).join(''):'<div class="empty">No rules yet. Example: keyword instamart, category Groceries.</div>'}</div>`},
  bind(){const $=id=>document.getElementById(id);
   $('ra').onclick=()=>{const kw=$('rk').value.trim().toLowerCase();let cat=$('rc').value.trim();if(!kw||!cat){rmsg='Enter both a keyword and a category.';return draw()}
    cat=S.cats.find(c=>c.toLowerCase()===cat.toLowerCase())||cat;if(!S.cats.includes(cat))S.cats.push(cat);
    S.kwRules=(S.kwRules||[]).filter(r=>r.kw!==kw);S.kwRules.push({kw,cat});const n=applyKw(kw,cat);save();rmsg=`Rule added. ${n} existing expense${n===1?'':'s'} updated.`;draw()};
+  const fm=$('fm');if(fm)fm.onclick=()=>{S.rules={};save();rmsg='Merchant memory cleared.';draw()};
   document.querySelectorAll('[data-pd]').forEach(b=>b.onclick=()=>{delete S.amtRules[b.dataset.pd];save();rmsg='Pattern forgotten. Expenses already categorized keep their category.';draw()});
   document.querySelectorAll('[data-rd]').forEach(b=>b.onclick=()=>{S.kwRules.splice(+b.dataset.rd,1);save();rmsg='Rule removed. Expenses already categorized keep their category.';draw()})}});
 function fetchFlow(days){const c=CFG();
@@ -374,7 +378,7 @@ const vis=()=>MODULES.filter(m=>!(isPhone()&&m.desk));
 function draw(){
  if(!vis().some(m=>m.id===active))active='overview';
  document.getElementById('nav').innerHTML=vis().map(m=>`<button class="${m.id===active?'on':''}" data-t="${m.id}">${isPhone()&&m.ptitle?m.ptitle:m.title}</button>`).join('');
- document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{active=b.dataset.t;draw()});
+ document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{active=b.dataset.t;pend=null;draw()});
  const m=MODULES.find(x=>x.id===active);document.getElementById('view').innerHTML=m.render();m.bind&&m.bind();
 }
 loadG().catch(()=>{});
