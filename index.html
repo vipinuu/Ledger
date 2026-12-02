@@ -246,7 +246,7 @@ async function gmailFetch(tok,days){
   const hd=n=>((r.payload.headers||[]).find(h=>h.name.toLowerCase()===n)||{}).value||'',dom=((hd('from').match(/@([^>\s]+)/)||[])[1]||'').toLowerCase();
   if(sn.length&&!sn.some(x=>dom===x||dom.endsWith('.'+x)))return;
   msgs.push({id:'g'+m.id,dom,sj:hd('subject'),body:bodyOf(r.payload).slice(0,4000),ms:+r.internalDate})}));
- let added=0,viaAI=0,skipped=0,aiNote='';const log=[],cand=[],note=(w,m)=>{if(log.length<60)log.push({why:w,s:maskT(m.sj),b:maskT(m.body).slice(0,300)})};
+ let added=0,viaAI=0,skipped=0,aiNote='';const log=[],cand=[],note=(w,m)=>{if(log.length<150)log.push({why:w,amt:/(?:rs\.?|inr|₹)\s*\d/i.test(m.sj+' '+m.body),s:maskT(m.sj),b:maskT(m.body).slice(0,300)})};
  for(const m of msgs){const p=parseBank(m.body,m.sj,m.ms);
   if(p){p.id=m.id;S.expenses.push(p);added++;continue}
   if(bankWhy==='no debit wording'&&/(?:rs\.?|inr|₹)\s*\d/i.test(m.sj+' '+m.body))cand.push(m);
@@ -314,8 +314,8 @@ register({id:'sync',title:'Sync',ptitle:'More',render(){const c=CFG(),P=isPhone(
  <label style="flex-direction:row;align-items:flex-start;gap:8px;margin-top:10px;font-size:13px"><input type="checkbox" id="am" style="width:auto;margin-top:3px" ${c.aiMail?'checked':''}><span>Let AI read masked email text to find expenses my rules cannot read. For those emails only, up to 1,200 characters are sent to Anthropic with card and account digits, phone and reference numbers, and email addresses masked. The sender domain and subject are included. Nothing is sent for emails my rules can already read, or for credits and refunds.</span></label>
  <p class="note">${(()=>{const u=[...unknownList().values()];return u.length?'Would send '+u.length+': '+esc(u.slice(0,12).join(', '))+(u.length>12?' and more':''):'No unknown merchants right now.'})()}</p>
  <button class="btn" id="ai">Categorize now</button></div>`}
- ${P?'':(()=>{const seen=new Set(),sm=(c.skipLog||[]).filter(x=>!seen.has(x.s)&&seen.add(x.s)).slice(0,6);
-  return sm.length?`<div class="card"><h2>Skipped bank emails</h2><p class="note">Digits and names are masked. These did not look like debit alerts, or could not be read.</p>${sm.map(x=>`<div class="rec" style="display:block"><b>${esc(x.s)}</b><div class="note">${esc(x.why)} · ${esc(x.b.slice(0,160))}</div></div>`).join('')}<button class="btn ghost" id="cp" style="margin-top:10px">Copy samples to share</button></div>`:''})()}
+ ${P?'':(()=>{const seen=new Set(),sm=(c.skipLog||[]).slice().sort((a,b)=>(b.amt?1:0)-(a.amt?1:0)).filter(x=>!seen.has(x.s)&&seen.add(x.s)).slice(0,6);
+  return sm.length?`<div class="card"><h2>Skipped bank emails</h2><p class="note">Digits and names are masked. Emails that mention an amount are listed first.</p>${sm.map(x=>`<div class="rec" style="display:block"><b>${esc(x.s)}</b><div class="note">${esc(x.why)} · ${esc(x.b.slice(0,160))}</div></div>`).join('')}<button class="btn ghost" id="cp" style="margin-top:10px">Copy samples to share</button></div>`:''})()}
  <div class="card"><h2>Sync with Mac</h2><p class="note">${c.last?'Last synced '+esc(c.last)+'.':'Not synced yet.'}</p>
  <div class="row"><label>Mac address<input id="url" value="${esc(c.url||'')}" placeholder="https://your-mac.tailnet-name.ts.net"></label>
  <label>Sync token<input id="tok" type="password" value="${esc(c.token||'')}"></label></div>
@@ -326,7 +326,7 @@ register({id:'sync',title:'Sync',ptitle:'More',render(){const c=CFG(),P=isPhone(
   const run=async fn=>{try{msg='Working…';$('msg').textContent=msg;msg=await fn();}catch(e){msg='Problem: '+e.message}draw()};
   $('gf').onclick=()=>{const c=CFG();c.cid=$('cid').value.trim();save();if(!c.cid){msg='Add your Google client ID first.';return draw()}
    gtoken().then(t=>run(async()=>{const n=await gmailFetch(t,$('days').value);c.lastFetch=new Date().toLocaleString();c.lastN=n;save();let x='';if(c.akey){try{x=' '+await aiRun()}catch(e){x=' Categorizing failed: '+e.message}}if(c.url&&c.token)await doSync();return n+' new expenses added.'+skipNote+x}),e=>run(async()=>{throw e}))};
-  const cp=$('cp');if(cp)cp.onclick=()=>{const seen=new Set(),sm=(CFG().skipLog||[]).filter(x=>!seen.has(x.s)&&seen.add(x.s)).slice(0,6),t=sm.map(x=>`[${x.why}] ${x.s}\n${x.b}`).join('\n---\n');
+  const cp=$('cp');if(cp)cp.onclick=()=>{const seen=new Set(),sm=(CFG().skipLog||[]).slice().sort((a,b)=>(b.amt?1:0)-(a.amt?1:0)).filter(x=>!seen.has(x.s)&&seen.add(x.s)).slice(0,6),t=sm.map(x=>`[${x.why}] ${x.s}\n${x.b}`).join('\n---\n');
    navigator.clipboard.writeText(t).then(()=>{msg='Copied. Paste it into the chat.';draw()},()=>{msg='Could not copy automatically. Select the text above and copy it.';draw()})};
   const am=$('am');if(am)am.onchange=()=>{CFG().aiMail=am.checked;save()};
   const rs=$('rs');if(rs)rs.onclick=()=>{CFG().seen={};save();msg='Skipped emails will be checked again on the next fetch.';draw()};
