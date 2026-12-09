@@ -283,6 +283,27 @@ register({id:'expenses',title:'Expenses',render(){
   document.querySelectorAll('[data-ap]').forEach(b=>b.onclick=()=>{if(b.dataset.ap==='no')pend=null;else{const n=applyPend(b.dataset.ap);expMsg=n?`${n} other expense${n===1?'':'s'} updated. Future ones will follow it.`:'Saved. Future ones will follow it.'}save();draw()});
  }});
 
+const isHdfc=e=>!!(e.mail&&/@[\w.-]*hdfcbank\./i.test(e.mail.f||'')&&(e.source==='bank'||e.source==='ai'));
+let hdfcCard=false;
+register({id:'hdfc',title:'HDFC',render(){
+ const all=S.expenses.filter(isHdfc),legacy=S.expenses.filter(e=>e.source==='bank'&&!e.mail).length,
+ isCard=e=>/card/i.test((e.mail.s||'')+' '+(e.mail.t||'')),
+ list=all.filter(e=>inRg(e.date)&&(!hdfcCard||isCard(e))).sort((a,b)=>b.date.localeCompare(a.date)),
+ tot=list.reduce((t,e)=>t+e.amount,0),by={};list.forEach(e=>by[e.category]=(by[e.category]||0)+e.amount);
+ const rows=Object.entries(by).sort((a,b)=>b[1]-a[1]).slice(0,8),max=rows[0]?rows[0][1]:1;
+ return `${pendCard()}<div class="card"><h2>HDFC alerts</h2><p class="note">Only expenses read from HDFC Bank alert emails. You can recategorize here, but nothing can be deleted from this tab.</p>${rangeBar()}
+ <label style="flex-direction:row;align-items:center;gap:8px;margin-top:10px;font-size:13px"><input type="checkbox" id="hc" style="width:auto" ${hdfcCard?'checked':''}><span>Card spends only (alert mentions a card)</span></label></div>
+ <div class="card"><div class="note">Spent · ${rangeOn()?rlabel():'all time'}</div><div class="big">${inr(tot)}</div><div class="note">${list.length} alert${list.length===1?'':'s'}</div></div>
+ ${legacy?`<div class="card"><b>${legacy} older bank alert${legacy===1?'':'s'} not listed</b><p class="note">They were saved before the sender was recorded, so the app can't tell if they came from HDFC. Use Reset everything and re-import in the Sync tab to rebuild them.</p></div>`:''}
+ <div class="card"><h2>By category</h2>${rows.length?rows.map(([k,v])=>`<div class="bar"><span>${esc(k)}</span><i style="width:${v/max*45}%"></i><span>${inr(v)}</span></div>`).join(''):'<div class="empty">No HDFC alerts in this period.</div>'}</div>
+ <datalist id="catlist">${S.cats.map(c=>`<option value="${esc(c)}">`).join('')}</datalist>
+ <div class="card"><h2>Alerts</h2>${list.length?`<div class="tw"><table><tr><th>Date</th><th>Merchant</th><th>Category</th><th style="text-align:right">Amount</th></tr>
+ ${list.map(e=>`<tr><td>${e.date}</td><td>${esc(e.merchant)}</td><td><input data-cat="${e.id}" list="catlist" value="${esc(e.category)}" onfocus="this.select()" autocomplete="off" style="width:140px;padding:4px 8px"></td><td class="amt">${inr(e.amount)}</td></tr>`).join('')}</table></div>`:'<div class="empty">No HDFC alert expenses to show.</div>'}</div>`},
+ bind(){const $=id=>document.getElementById(id);bindRange();
+  $('hc').onchange=()=>{hdfcCard=$('hc').checked;draw()};
+  document.querySelectorAll('[data-cat]').forEach(s=>s.onchange=()=>{const e=S.expenses.find(x=>x.id===s.dataset.cat);if(!setCat(e,s.value))return draw();save();draw();window.scrollTo(0,0)});
+  document.querySelectorAll('[data-ap]').forEach(b=>b.onclick=()=>{if(b.dataset.ap==='no')pend=null;else applyPend(b.dataset.ap);save();draw()})}});
+
 register({id:'subs',title:'Subscriptions',desk:true,render(){
  const {subs,removed,addable}=subsCalc(),tot=subs.reduce((t,x)=>t+x.amt,0);
  return `<div class="card"><div class="note">Estimated monthly cost</div><div class="big">${inr(tot)}</div><div class="note">${inr(tot*12)} a year</div></div>
@@ -478,6 +499,18 @@ register({id:'sync',title:'Sync',ptitle:'More',render(){const c=CFG(),P=isPhone(
  <button class="btn" id="ai">Categorize now</button></div>`}
  ${P?'':(()=>{const seen=new Set(),sm=(c.skipLog||[]).slice().sort((a,b)=>(b.amt?1:0)-(a.amt?1:0)).filter(x=>!seen.has(x.s)&&seen.add(x.s)).slice(0,6);
   return sm.length?`<div class="card"><h2>Skipped bank emails</h2><p class="note">Digits and names are masked. Emails that mention an amount are listed first.</p>${sm.map(x=>`<div class="rec" style="display:block"><b>${esc(x.s)}</b><div class="note">${esc(x.why)} · ${esc(x.b.slice(0,160))}</div></div>`).join('')}<button class="btn ghost" id="cp" style="margin-top:10px">Copy samples to share</button></div>`:''})()}
+ <div class="card"><h2>Reset and re-categorize</h2><p class="note">Use this if expenses were deleted by mistake or categories went wrong. Your current list is backed up first, and you can undo.</p>
+ <div class="row"><label>Look back<select id="rdays"><option value="30">30 days</option><option value="90" selected>90 days</option><option value="180">180 days</option><option value="365">1 year</option></select></label><label>From (optional)<input type="date" id="rfr"></label><label>To (optional)<input type="date" id="rto"></label></div>
+ <div class="row" style="margin-top:10px"><button class="btn" id="rbd">Bring back deleted expenses</button></div>
+ <p class="note">Reads Gmail again for that period and adds anything you deleted. Your current expenses stay as they are. Expenses you added by hand or from a statement can't be brought back this way.</p>
+ <div class="row" style="margin-top:10px"><button class="btn ghost" id="rcat">Re-categorize all</button></div>
+ <label style="flex-direction:row;align-items:center;gap:8px;margin-top:8px;font-size:13px"><input type="checkbox" id="rman" style="width:auto"><span>Also change categories I set by hand</span></label>
+ <label style="flex-direction:row;align-items:center;gap:8px;margin-top:6px;font-size:13px"><input type="checkbox" id="rmem" style="width:auto"><span>Forget learned merchants and patterns first</span></label>
+ <p class="note">Runs your rules again on every expense. Smart categories run too if an API key is saved.</p>
+ <div class="row" style="margin-top:10px"><button class="btn ghost" id="rall">Reset everything and re-import</button></div>
+ <label style="flex-direction:row;align-items:center;gap:8px;margin-top:8px;font-size:13px"><input type="checkbox" id="rkeep" style="width:auto" checked><span>Keep expenses I added by hand or from a statement</span></label>
+ <p class="note">Clears the list, then reads Gmail again for the period above and categorizes it fresh. If you use Mac sync, the Mac's copy can bring older entries back on the next sync.</p>
+ ${S.backup?`<div class="rec"><span>Backup from ${esc(S.backup.at)} · ${S.backup.expenses.length} expenses</span><button class="btn ghost" id="rundo">Undo reset</button></div>`:''}</div>
  <div class="card"><h2>Sync with Mac</h2><p class="note">${c.last?'Last synced '+esc(c.last)+'.':'Not synced yet.'}</p>
  <div class="row"><label>Mac address<input id="url" value="${esc(c.url||'')}" placeholder="https://your-mac.tailnet-name.ts.net"></label>
  <label>Sync token<input id="tok" type="password" value="${esc(c.token||'')}"></label></div>
@@ -492,6 +525,19 @@ register({id:'sync',title:'Sync',ptitle:'More',render(){const c=CFG(),P=isPhone(
    navigator.clipboard.writeText(t).then(()=>{msg='Copied. Paste it into the chat.';draw()},()=>{msg='Could not copy automatically. Select the text above and copy it.';draw()})};
   const am=$('am');if(am)am.onchange=()=>{CFG().aiMail=am.checked;save()};
   const rs=$('rs');if(rs)rs.onclick=()=>{CFG().seen={};save();msg='Skipped emails will be checked again on the next fetch.';draw()};
+  const snap=()=>{S.backup={at:new Date().toLocaleString(),expenses:JSON.parse(JSON.stringify(S.expenses)),deleted:Object.assign({},S.deleted),seen:Object.assign({},CFG().seen||{}),rules:Object.assign({},S.rules),amtRules:Object.assign({},S.amtRules)}};
+  const rwin=()=>({d:$('rdays').value,f:$('rfr').value,t:$('rto').value});
+  const refetch=async(t,w)=>{const c=CFG(),n=await gmailFetch(t,w.d,w.f,w.t);c.lastFetch=new Date().toLocaleString();c.lastN=n;save();let x='';if(c.akey){try{x=' '+await aiRun()}catch(e){x=' Categorizing failed: '+e.message}}return n+' expenses added.'+skipNote+x};
+  const needId=()=>{const c=CFG();c.cid=$('cid').value.trim();save();if(!c.cid){msg='Add your Google client ID first.';draw();return false}return true};
+  $('rbd').onclick=()=>{if(!needId())return;const w=rwin();
+   gtoken().then(t=>run(async()=>{snap();S.deleted={};CFG().seen={};CFG().skipLog=[];save();return 'Brought back deleted expenses for that period. '+await refetch(t,w)}),e=>run(async()=>{throw e}))};
+  $('rall').onclick=()=>{if(!needId())return;const w=rwin(),keep=$('rkeep').checked;
+   if(!confirm('Clear your expense list and read Gmail again? A backup is saved first, and you can undo.'))return;
+   gtoken().then(t=>run(async()=>{snap();S.expenses=keep?S.expenses.filter(e=>e.source==='manual'||e.source==='stmt'):[];S.deleted={};CFG().seen={};CFG().skipLog=[];pend=null;openMail=null;save();return 'Reset done. '+await refetch(t,w)}),e=>run(async()=>{throw e}))};
+  $('rcat').onclick=()=>run(async()=>{const c=CFG(),hand=$('rman').checked;snap();if($('rmem').checked){S.rules={};S.amtRules={}}
+   let n=0;S.expenses.forEach(e=>{if(e.manual&&!hand)return;const k=categorize(e.merchant,e.amount);if(k!==e.category){e.category=k;e.u=Date.now();n++}if(hand)e.manual=0});
+   let x='';if(c.akey){try{x=' '+await aiRun()}catch(er){x=' Smart categories failed: '+er.message}}save();return n+' expenses changed by rules.'+x});
+  const ru=$('rundo');if(ru)ru.onclick=()=>{const b=S.backup;S.expenses=b.expenses;S.deleted=b.deleted;CFG().seen=b.seen;S.rules=b.rules||{};S.amtRules=b.amtRules||{};S.backup=null;save();msg='Restored the backup from '+b.at+'.';draw()};
   const ai=$('ai');if(ai)ai.onclick=()=>{const c=CFG();c.akey=$('ak').value.trim();save();if(!c.akey){msg='Add your Anthropic API key first.';return draw()}run(async()=>{const m=await aiRun();if(c.url&&c.token)await doSync().catch(()=>{});return m})};
   $('sy').onclick=()=>{const c=CFG();if(!c.url||!c.token){msg='Add the Mac address and token first.';return draw()}run(async()=>{await doSync();return 'Synced with your Mac.'})};
  }});
