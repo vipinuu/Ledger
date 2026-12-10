@@ -66,8 +66,10 @@ td.amt{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
 <script>
 /* ---------- storage ---------- */
 const KEY='ledger-v2';
-let S={expenses:[],goals:[],debts:[],rules:{},deleted:{},cfg:{},kwRules:[],amtRules:{},subsOff:{},subsOn:{},cats:['Food','Groceries','Transport','Shopping','Bills & Utilities','Subscriptions','Health','Entertainment','Travel','Other']};
+let S={expenses:[],goals:[],debts:[],rules:{},deleted:{},cfg:{},kwRules:[],amtRules:{},subsOff:{},subsOn:{},cats:['Food','Groceries','Transport','Shopping','Bills & Utilities','Subscriptions','Health','Entertainment','Travel','Insurance','Auto','Medicines','Education','Rent','Other'],aiCat:{}};
 try{const r=localStorage.getItem(KEY);if(r)S=Object.assign(S,JSON.parse(r))}catch(e){}
+if(!S.catsV2){['Insurance','Auto','Medicines','Education','Rent'].forEach(c=>{if(!S.cats.includes(c))S.cats.splice(Math.max(0,S.cats.length-1),0,c)});S.catsV2=1}
+if(!S.aiCat)S.aiCat={};
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 const uid=()=>Math.random().toString(36).slice(2,9);
 const inr=n=>'₹'+Math.round(n).toLocaleString('en-IN');
@@ -77,14 +79,15 @@ const today=()=>ymd(new Date());
 const mkey=d=>d.slice(0,7);
 
 /* ---------- categorization: keyword defaults + rules you teach it ---------- */
-const KW={Food:['swiggy','zomato','restaurant','cafe','dominos','kfc','mcdonald'],Groceries:['bigbasket','blinkit','zepto','dmart','supermarket','lulu','instamart'],
+const KW={Medicines:['pharmacy','medplus','1mg','netmeds','pharmeasy','chemist'],Insurance:['insurance','lic','policybazaar','star health','hdfc life','icici pru','premium'],Auto:['fastag','parking','tyre','garage','service centre'],Food:['swiggy','zomato','restaurant','cafe','dominos','kfc','mcdonald'],Groceries:['bigbasket','blinkit','zepto','dmart','supermarket','lulu','instamart'],
 Transport:['uber','ola','rapido','irctc','fuel','petrol','metro','redbus'],Shopping:['amazon','flipkart','myntra','ajio','nykaa'],
-'Bills & Utilities':['electricity','kseb','bsnl','jio','airtel','vi ','broadband','water bill','gas'],Subscriptions:['netflix','spotify','prime','hotstar','youtube','icloud','google one','chatgpt','claude','subscription'],
-Health:['pharmacy','apollo','hospital','clinic','medplus','1mg'],Entertainment:['bookmyshow','pvr','inox'],Travel:['makemytrip','goibibo','airbnb','indigo','hotel']};
+'Bills & Utilities':['electricity','kseb','bsnl','jio','airtel','vi','broadband','water bill','gas'],Subscriptions:['netflix','spotify','prime','hotstar','youtube','icloud','google one','chatgpt','claude','subscription'],
+Health:['apollo','hospital','clinic','doctor','practo','diagnostic'],Entertainment:['bookmyshow','pvr','inox'],Travel:['makemytrip','goibibo','airbnb','indigo','hotel']};
 function categorize(m,amt){const k=m.toLowerCase();if(amt!=null&&S.amtRules){const a=S.amtRules[k+'|'+(+amt).toFixed(2)];if(a)return a}
- if(S.rules[k])return S.rules[k];
+ if(S.rules[k]&&S.rules[k]!=='Other')return S.rules[k];
  for(const r of S.kwRules||[])if(k.includes(r.kw))return r.cat;
- for(const c in KW)if(KW[c].some(w=>k.includes(w)))return c;return 'Other'}
+ const ac=S.aiCat&&S.aiCat[k];if(ac&&ac!=='Other'&&S.cats.includes(ac))return ac;
+ for(const c in KW)if(KW[c].some(w=>w.length<=4?new RegExp('\\b'+w+'\\b').test(k):k.includes(w)))return c;return 'Other'}
 
 /* ---------- email parsing (paste text from receipts / bank alerts) ---------- */
 function parseEmails(txt){
@@ -206,10 +209,10 @@ async function pdfLines(buf,pw){await loadPdf();const doc=await pdfjsLib.getDocu
   let ln=[],cy=null;const flush=()=>{if(ln.length)out.push(ln.sort((a,b)=>a.x-b.x).map(z=>z.s.trim()).join(' '));ln=[]};
   for(const z of it){if(cy!==null&&Math.abs(z.y-cy)>3)flush();if(!ln.length)cy=z.y;ln.push(z)}flush()}
  return out}
-async function aiCall(system,content,max){const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':CFG().akey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify({model:'claude-haiku-5-5',max_tokens:max,system,messages:[{role:'user',content}]})});
+async function aiCall(system,content,max,model){const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':CFG().akey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify({model:model||'claude-haiku-5-5',max_tokens:max,system,messages:[{role:'user',content}]})});
  if(r.status===401)throw new Error('The API key was rejected.');if(!r.ok)throw new Error('API replied '+r.status);
  const d=await r.json(),t=(d.content||[]).map(x=>x.text||'').join('').replace(/```json|```/g,'').trim(),m=t.match(/\[[\s\S]*\]/);return JSON.parse(m?m[0]:t)}
-async function aiStatement(lines){const out=[];
+async function aiStatement(lines){const out=[];lines=lines.filter(l=>stmtDate(l));
  for(let i=0;i<lines.length;i+=60){const res=await aiCall('You read lines from an Indian bank account statement. Return ONLY a JSON array of the transactions in these lines: {"d":"YYYY-MM-DD","m":"payee or merchant, short","a":amount as a number,"t":"debit" or "credit"}. A transaction can continue on the next line. Dates are day first. Ignore headers, totals, and opening or closing balances.',lines.slice(i,i+60).map(maskAI).join('\n'),3000);
   (res||[]).forEach(x=>{if(x&&+x.a>0&&/^\d{4}-\d{2}-\d{2}$/.test(x.d||''))out.push({date:x.d,desc:String(x.m||''),merchant:String(x.m||'Bank debit').slice(0,40),amt:+x.a,dir:x.t==='credit'?'credit':'debit',unsure:false,ref:''})})}
  return out}
@@ -232,7 +235,7 @@ function bindStm(){const $=id=>document.getElementById(id);
    prepStmt(debits);stm={rows:debits,cr};draw();window.scrollTo(0,0)}
   catch(e){sm.textContent=e&&e.name==='PasswordException'?(e.code===2?'That password is incorrect.':'This PDF is locked. Enter its password and try again.'):'Problem: '+e.message}};
  document.querySelectorAll('[data-sk]').forEach(b=>b.onchange=()=>{stm.rows[+b.dataset.sk].keep=b.checked;draw()});
- const sa=$('sadd');if(sa)sa.onclick=()=>{let n=0;stm.rows.forEach(r=>{if(r.keep){S.expenses.push({id:'s'+uid(),date:r.date,merchant:r.merchant,amount:r.amt,category:categorize(r.merchant,r.amt),source:'stmt',u:Date.now()});n++}});save();expMsg=n+' added from the statement.';stm=null;draw()};
+ const sa=$('sadd');if(sa)sa.onclick=()=>{let n=0;stm.rows.forEach(r=>{if(r.keep){S.expenses.push({id:'s'+uid(),date:r.date,merchant:r.merchant,amount:r.amt,category:categorize(r.merchant,r.amt),source:'stmt',u:Date.now()});n++}});save();expMsg=n+' added from the statement.';stm=null;draw();if(CFG().akey&&CFG().aiAll!==false)aiRunAll(false).then(()=>{save();draw()},er=>{expMsg='AI categorizing failed: '+er.message;draw()})};
  const sx=$('scx');if(sx)sx.onclick=()=>{stm=null;draw()}}
 let openMail=null,mailMsg='';
 function mailCard(){const e=openMail&&S.expenses.find(x=>x.id===openMail);if(!e)return '';
@@ -262,7 +265,7 @@ register({id:'expenses',title:'Expenses',render(){
  <div class="card"><h2>Import bank statement (PDF)</h2><p class="note">Transactions already tracked from emails are skipped. You review the rest before anything is added. The PDF is read on this device and is not stored.</p>
  <div class="row"><label>Statement PDF<input type="file" id="sf" accept="application/pdf,.pdf"></label><label>PDF password (if locked)<input type="password" id="sp" autocomplete="off"></label></div>
  <div class="row" style="margin-top:8px"><label>From (optional)<input type="date" id="sfr" value="${RGv().from}"></label><label>To (optional)<input type="date" id="sto" value="${RGv().to}"></label></div>
- ${CFG().akey?`<label style="flex-direction:row;align-items:flex-start;gap:8px;margin-top:10px;font-size:13px"><input type="checkbox" id="sai" style="width:auto;margin-top:3px"><span>Use AI to read this statement. The statement lines are sent to Anthropic with long digit strings and email addresses masked. Payee names stay visible. Use it only if the normal reader finds nothing.</span></label>`:''}
+ ${CFG().akey?`<label style="flex-direction:row;align-items:flex-start;gap:8px;margin-top:10px;font-size:13px"><input type="checkbox" id="sai" style="width:auto;margin-top:3px"><span>Use AI to read this statement. Only the transaction rows are sent, not the header with your name, address or account number. Long numbers (account and card numbers), your name and emails are masked. Payee names and balances stay visible. Use it only if the normal reader finds nothing.</span></label>`:''}
  <div class="row" style="margin-top:8px"><button class="btn" id="sgo">Read statement</button><span class="note" id="smsg" role="status">${esc(stmMsg)}</span></div></div>
  <div class="card"><h2>All expenses</h2>${rangeBar()}<p class="note" style="margin-top:10px">${list.length} expense${list.length===1?'':'s'} · ${inr(ltot)}${rangeOn()?' · '+rlabel():''}</p>${expMsg?`<p class="note" role="status">${esc(expMsg)}</p>`:''}${list.length?`<div class="tw"><table><tr><th>Date</th><th>Merchant</th><th>Category</th><th style="text-align:right">Amount</th><th></th><th></th></tr>
  ${list.map(e=>`<tr><td>${e.date}</td><td>${esc(e.merchant)}${e.source&&e.source!=='manual'?' <span class="note">('+({bank:'bank alert',ai:'AI',receipt:'receipt',stmt:'statement'}[e.source]||'email')+')</span>':''}</td>
@@ -271,7 +274,7 @@ register({id:'expenses',title:'Expenses',render(){
  bind(){
   const $=id=>document.getElementById(id);
   bindRange();bindStm();$('add').onclick=()=>{const m=$('m').value.trim(),a=parseFloat($('a').value);if(!m||!(a>0))return $('m').focus();
-   S.expenses.push({id:uid(),date:$('d').value||today(),merchant:m,amount:a,category:normCat($('c').value)||categorize(m,a),manual:$('c').value.trim()?1:0,source:'manual',u:Date.now()});save();draw()};
+   S.expenses.push({id:uid(),date:$('d').value||today(),merchant:m,amount:a,category:normCat($('c').value)||categorize(m,a),manual:$('c').value.trim()?1:0,source:'manual',u:Date.now()});save();draw();if(CFG().akey&&CFG().aiAll!==false)aiRunAll(false).then(()=>{save();draw()},()=>{})};
   const ib=$('imp');if(ib)ib.onclick=()=>{const r=parseEmails($('em').value);if(!r.length){$('impmsg').textContent='No amounts found. Check the text includes ₹, Rs or INR.';return}
    S.expenses.push(...r);save();draw()};
   document.querySelectorAll('[data-mail]').forEach(b=>b.onclick=()=>{openMail=b.dataset.mail;mailMsg='';draw();window.scrollTo(0,0)});
@@ -392,11 +395,20 @@ function parseBank(body,sj,ms){
  else if(d=t.match(/(\d{1,2})\s+([A-Za-z]{3})[a-z]*,?\s+(\d{4})/)){const i=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(d[2].toLowerCase());if(i>=0)date=`${d[3]}-${String(i+1).padStart(2,'0')}-${d[1].padStart(2,'0')}`}
  const amt=parseFloat(a[1].replace(/,/g,''));return{id:'',date,merchant:mer,amount:amt,category:categorize(mer,amt),source:'bank',u:Date.now()}}
 /*END parseBank*/
+const ownMask=t=>{const c=CFG(),esc2=w=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+ const nm=[...new Set((c.myName||'').split(/[,;\n]/).map(x=>x.trim()).filter(Boolean).flatMap(n=>[n,...n.split(/\s+/)]).filter(w=>w.length>=3))].sort((a,b)=>b.length-a.length);
+ const ac=[...new Set((c.myAcc||'').split(/[,;\s]+/).map(x=>x.replace(/\D/g,'')).filter(x=>x.length>=4))];
+ ac.forEach(x=>{t=t.split(x).join('####')});
+ if(nm.length)t=t.replace(new RegExp('\\b(?:'+nm.map(esc2).join('|')+')\\b','gi'),'[name]');
+ return t};
 const maskAI=t=>{const keep=[],hold=x=>'\u0001'+(keep.push(x)-1)+'\u0001';
- t=String(t).replace(/\s+/g,' ').replace(/(?:rs\.?|inr|₹)\s*[\d,]+(?:\.\d{1,2})?/gi,hold).replace(/\d{1,2}[-\/]\d{1,2}[-\/]\d{2,4}|\d{1,2}\s+[A-Za-z]{3}[a-z]*,?\s+\d{4}|\d{4}-\d{2}-\d{2}/g,hold)
- .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)*/g,m=>/^[\w.+-]+@[\w-]+$/.test(m)?m.split('@')[0]:'[email]')
- .replace(/\d{4,}/g,'####').replace(/\b(Dear|Hi|Hello)\s+[A-Za-z.]+(\s+[A-Za-z.]+)?/gi,'$1 [name]');
+ t=String(t).replace(/\s+/g,' ').replace(/(?:rs\.?|inr|₹)\s*[\d,]+(?:\.\d{1,2})?/gi,hold).replace(/\d{1,2}[-\/]\d{1,2}[-\/]\d{2,4}|\d{1,2}\s+[A-Za-z]{3}[a-z]*,?\s+\d{4}|\d{4}-\d{2}-\d{2}/g,hold);
+ t=ownMask(t).replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)*/g,m=>/^[\w.+-]+@[\w-]+$/.test(m)?m.split('@')[0]:'[email]')
+ .replace(/\d{4,}/g,'####')
+ .replace(/\b(Dear|Hi|Hello|Mr\.?|Mrs\.?|Ms\.?|Shri|Smt\.?)\s+[A-Za-z.]+(?:\s[A-Za-z.]+)?/gi,'$1 [name]')
+ .replace(/\b(Name|Customer Name|A\/c Holder|Account Holder)\s*:\s*[A-Za-z.]+(?:\s[A-Za-z.]+){0,2}/gi,'$1: [name]');
  return t.replace(/\u0001(\d+)\u0001/g,(_,i)=>keep[+i])};
+const maskStore=t=>String(t).replace(/\b(a\/c|acct|account|card)(\s*(?:no\.?|number|ending(?:\s+with)?)?\s*[:#-]?\s*)[Xx*]*\d{3,}/gi,'$1$2####').replace(/\d{13,}/g,'####');
 async function aiExtract(items){
  const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':CFG().akey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
  body:JSON.stringify({model:'claude-haiku-5-5',max_tokens:2500,system:'You extract money-spent transactions from emails for a personal expense tracker in India. For each numbered email decide if it reports a payment, debit, purchase, bill payment or subscription charge made BY the user. Ignore credits, refunds, salary, OTPs, statements, balances, offers, reminders of dues not yet paid, and shipping updates. Reply with ONLY a JSON array with one object per email: {"i":number,"expense":true or false,"merchant":"shop or service paid, not the bank","amount":number in INR,"date":"YYYY-MM-DD or null","kind":"bank_alert" or "receipt"}. Use kind receipt when the email comes from the merchant itself, and bank_alert when it comes from a bank or payment app.',messages:[{role:'user',content:JSON.stringify(items)}]})});
@@ -406,7 +418,7 @@ function dedupeReceipts(){let n=0;const bank=S.expenses.filter(e=>e.source==='ba
  S.expenses=S.expenses.filter(e=>{if(e.source!=='receipt')return true;const t=new Date(e.date).getTime();
   const dup=bank.some(b=>Math.abs(b.amount-e.amount)<0.01&&Math.abs(new Date(b.date).getTime()-t)<=129600000);
   if(dup){S.deleted[e.id]=Date.now();n++}return !dup});return n}
-const mailOf=m=>({f:m.from,s:m.sj,d:new Date(m.ms).toISOString(),t:m.body.replace(/\s+/g,' ').slice(0,500)});
+const mailOf=m=>({f:m.from,s:maskStore(m.sj),d:new Date(m.ms).toISOString(),t:maskStore(m.body.replace(/\s+/g,' ').slice(0,500))});
 async function gmailFetch(tok,days,from,to){
  const sn=sndList(),c=CFG(),H={Authorization:'Bearer '+tok};c.seen=c.seen||{};
  try{const pr=await(await fetch('https://gmail.googleapis.com/gmail/v1/users/me/profile',{headers:H})).json();if(pr.emailAddress)c.gmailAddr=pr.emailAddress}catch(e){}
@@ -458,12 +470,28 @@ async function aiCategorize(names){
  body:JSON.stringify({model:'claude-haiku-5-5',max_tokens:1500,system:'You categorize merchant names for a personal expense tracker in India. Allowed categories: '+S.cats.join(', ')+'. Reply with ONLY a JSON object mapping each given merchant name, exactly as written, to one allowed category. Use Other if unsure.',messages:[{role:'user',content:JSON.stringify(names)}]})});
  if(r.status===401)throw new Error('The API key was rejected.');if(!r.ok)throw new Error('API replied '+r.status);
  const d=await r.json();const t=(d.content||[]).map(x=>x.text||'').join('').replace(/```json|```/g,'').trim();return JSON.parse(t)}
-async function aiRun(){const u=unknownList();if(!u.size)return 'No unknown merchants to categorize.';
+async function aiRun(){if(CFG().aiAll!==false)return aiRunAll(false);const u=unknownList();if(!u.size)return 'No unknown merchants to categorize.';
  const keys=[...u.keys()];let done=0;
  for(let i=0;i<keys.length;i+=40){const part=keys.slice(i,i+40),names=part.map(k=>u.get(k)),out=await aiCategorize(names);
   part.forEach((k,j)=>{const c=out[names[j]],cat=S.cats.includes(c)?c:'Other';S.rules[k]=cat;
    S.expenses.forEach(e=>{if(e.merchant.toLowerCase()===k&&e.category==='Other'){e.category=cat;e.u=Date.now()}});if(cat!=='Other')done++})}
  save();return done+' of '+keys.length+' merchants categorized.'}
+function aiGroups(force){
+ const skip=e=>{const k=e.merchant.toLowerCase();return S.amtRules[k+'|'+e.amount.toFixed(2)]||(S.rules[k]&&S.rules[k]!=='Other')||(S.kwRules||[]).some(r=>k.includes(r.kw))};
+ const todo=S.expenses.filter(e=>!e.manual&&(force||!e.ai)&&!skip(e)),g=new Map();
+ todo.forEach(e=>{const k=e.merchant.toLowerCase();let o=g.get(k);if(!o){o={k,m:maskAI(cleanM(e.merchant)||e.merchant).slice(0,40),a:[],s:e.mail?maskAI(e.mail.s||'').slice(0,100):'',l:[]};g.set(k,o)}
+  const a=Math.round(e.amount);if(o.a.length<3&&!o.a.includes(a))o.a.push(a);o.l.push(e)});
+ return{todo,G:[...g.values()]}}
+let apvT='';
+async function aiRunAll(force){const c=CFG();if(!c.akey)throw new Error('Add your Anthropic API key first.');
+ const {todo,G}=aiGroups(force);
+ if(!todo.length)return 'No expenses are waiting for AI.';
+ S.aiCat=S.aiCat||{};let ex=0;
+ const sys='You categorize expenses for a personal finance tracker used in India. Allowed categories: '+S.cats.join(', ')+'. For each numbered item pick the single best category using the merchant name, the typical amounts in rupees and the email subject as clues. Grocery and quick-commerce apps are Groceries. Restaurants and food delivery are Food. Pharmacies and medicine orders are Medicines when that category exists. Doctors, hospitals and labs are Health. Insurance premiums are Insurance. Fuel, car and bike servicing, tolls and parking are Auto. Electricity, water, gas, phone, broadband and DTH are Bills & Utilities. Streaming, apps and cloud plans are Subscriptions. Payments to an individual person by name are Other unless the context makes the purpose clear. Use Other only when you truly cannot tell. Reply with ONLY a JSON array of objects like {"i":0,"c":"Groceries"}, one per item, with c written exactly as in the allowed list.';
+ for(let i=0;i<G.length;i+=30){const part=G.slice(i,i+30),out=await aiCall(sys,JSON.stringify(part.map((o,j)=>({i:j,merchant:o.m,amounts:o.a,subject:o.s}))),2000,'claude-sonnet-5-5');
+  part.forEach((o,j)=>{const r=(out||[]).find(x=>x&&x.i===j);if(!r)return;const cat=S.cats.includes(r.c)?r.c:'Other';
+   o.l.forEach(e=>{e.ai=1;if(cat!=='Other'){if(e.category!==cat)ex++;e.category=cat;e.u=Date.now()}});if(cat!=='Other')S.aiCat[o.k]=cat})}
+ save();return 'AI categorized '+todo.length+' expenses from '+G.length+' merchants, '+ex+' changed.'}
 let rmsg='';
 function applyKw(kw,cat){let n=0;S.expenses.forEach(e=>{const k=e.merchant.toLowerCase();if(k.includes(kw)){S.rules[k]=cat;if(e.category!==cat){e.category=cat;e.u=Date.now();n++}}});return n}
 register({id:'rules',title:'Rules',desk:true,render(){
@@ -492,13 +520,20 @@ register({id:'sync',title:'Sync',ptitle:'More',render(){const c=CFG(),P=isPhone(
  ${P?'':`<label style="margin-top:8px">Limit to these sender domains (optional)<input id="snd" value="${esc(c.senders||'')}" placeholder="leave blank to read all senders"></label><label style="margin-top:8px">Trusted alert addresses (exact)<input id="trs" value="${esc(c.trusted===undefined?'alerts@hdfcbank.bank.in':c.trusted)}"></label><p class="note">For a bank listed here, only mail from the exact address is read. Offers and newsletters from that bank's other addresses are ignored.</p>`}
  <div class="row" style="margin-top:8px"><label>Look back<select id="days"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select></label><label>From (optional)<input type="date" id="gfr"></label><label>To (optional)<input type="date" id="gto"></label>
  <button class="btn" id="gf">Fetch new emails</button>${P?'':'<button class="btn ghost" id="rs">Re-check skipped emails</button>'}</div><p class="note" style="margin-top:8px">If you set From, it replaces Look back. Leave To empty to read up to today.</p></div>
- ${P?'':`<div class="card"><h2>Smart categories (optional)</h2><p class="note">Sends only cleaned merchant names (no amounts, dates or email text) to Anthropic, once per merchant. Answers are remembered.</p>
+ ${`<div class="card"><h2>AI categories</h2><p class="note">AI picks a category for each expense from the merchant name, usual amounts and the email subject, with digits and email addresses masked. Categories you set by hand and your own rules always win.</p>
  <label>Anthropic API key<input id="ak" type="password" value="${esc(c.akey||'')}" placeholder="sk-ant-..."></label>
+ <label style="flex-direction:row;align-items:flex-start;gap:8px;margin-top:10px;font-size:13px"><input type="checkbox" id="aia" style="width:auto;margin-top:3px" ${c.aiAll!==false?'checked':''}><span>Categorize every new expense with AI after each fetch or import</span></label>
  <label style="flex-direction:row;align-items:flex-start;gap:8px;margin-top:10px;font-size:13px"><input type="checkbox" id="am" style="width:auto;margin-top:3px" ${c.aiMail?'checked':''}><span>Let AI read masked email text to find expenses my rules cannot read. For those emails only, up to 1,200 characters are sent to Anthropic with card and account digits, phone and reference numbers, and email addresses masked. The sender domain and subject are included. Nothing is sent for emails my rules can already read, or for credits and refunds.</span></label>
- <p class="note">${(()=>{const u=[...unknownList().values()];return u.length?'Would send '+u.length+': '+esc(u.slice(0,12).join(', '))+(u.length>12?' and more':''):'No unknown merchants right now.'})()}</p>
- <button class="btn" id="ai">Categorize now</button></div>`}
+ <p class="note">${S.expenses.filter(e=>!e.manual&&!e.ai).length} expenses are waiting for AI.</p>
+ <div class="row"><button class="btn" id="ai">Categorize new expenses</button><button class="btn ghost" id="aire">Re-categorize everything with AI</button></div></div>`}
  ${P?'':(()=>{const seen=new Set(),sm=(c.skipLog||[]).slice().sort((a,b)=>(b.amt?1:0)-(a.amt?1:0)).filter(x=>!seen.has(x.s)&&seen.add(x.s)).slice(0,6);
   return sm.length?`<div class="card"><h2>Skipped bank emails</h2><p class="note">Digits and names are masked. Emails that mention an amount are listed first.</p>${sm.map(x=>`<div class="rec" style="display:block"><b>${esc(x.s)}</b><div class="note">${esc(x.why)} · ${esc(x.b.slice(0,160))}</div></div>`).join('')}<button class="btn ghost" id="cp" style="margin-top:10px">Copy samples to share</button></div>`:''})()}
+ <div class="card"><h2>Privacy</h2><p class="note">Sent to AI: merchant names, rounded amounts, email subjects and, only if you tick the option, short email text. All of it is masked first: account and card numbers (any long digit string), your name, names after a greeting, and email addresses. Never sent: your Gmail sign-in, the sync token or whole emails. Statement PDFs stay on this device unless you tick the AI option.</p>
+ <p class="note">Saved on this device: your expenses and short email snippets, unencrypted in the browser. Account numbers are hidden in snippets saved from now on. Use a device passcode and keep this page's address private.</p>
+ <div class="row"><label>My name (as it appears in emails)<input id="myn" value="${esc(c.myName||'')}" placeholder="Ramesh Kumar Sharma"></label><label>My account numbers (or last 4 digits)<input id="mya" value="${esc(c.myAcc||'')}" placeholder="50100123456789, 1234"></label></div>
+ <p class="note">Separate several with commas. Anything matching these is replaced before AI sees it.</p>
+ <div class="row" style="margin-top:8px"><button class="btn ghost" id="apvb">Preview what AI will see</button><button class="btn ghost" id="pscr">Hide numbers in saved emails</button></div>
+ ${apvT?`<pre class="note" style="white-space:pre-wrap;overflow:auto;margin-top:10px">${esc(apvT)}</pre>`:''}</div>
  <div class="card"><h2>Reset and re-categorize</h2><p class="note">Use this if expenses were deleted by mistake or categories went wrong. Your current list is backed up first, and you can undo.</p>
  <div class="row"><label>Look back<select id="rdays"><option value="30">30 days</option><option value="90" selected>90 days</option><option value="180">180 days</option><option value="365">1 year</option></select></label><label>From (optional)<input type="date" id="rfr"></label><label>To (optional)<input type="date" id="rto"></label></div>
  <div class="row" style="margin-top:10px"><button class="btn" id="rbd">Bring back deleted expenses</button></div>
@@ -517,13 +552,19 @@ register({id:'sync',title:'Sync',ptitle:'More',render(){const c=CFG(),P=isPhone(
  <div style="margin-top:8px"><button class="btn" id="sy">Sync now</button></div></div>
  <div class="note" id="msg" role="status">${esc(msg)}</div>`},
  bind(){const $=id=>document.getElementById(id);
-  [['cid','cid'],['url','url'],['tok','token'],['ak','akey'],['snd','senders'],['trs','trusted']].forEach(([i,k])=>{const el=$(i);if(el)el.onchange=()=>{CFG()[k]=el.value.trim();save()}});
+  [['cid','cid'],['url','url'],['tok','token'],['ak','akey'],['snd','senders'],['trs','trusted'],['myn','myName'],['mya','myAcc']].forEach(([i,k])=>{const el=$(i);if(el)el.onchange=()=>{CFG()[k]=el.value.trim();save()}});
   const run=async fn=>{try{msg='Working…';$('msg').textContent=msg;msg=await fn();}catch(e){msg='Problem: '+e.message}draw()};
   $('gf').onclick=()=>{const c=CFG();c.cid=$('cid').value.trim();save();if(!c.cid){msg='Add your Google client ID first.';return draw()}
    gtoken().then(t=>run(async()=>{const n=await gmailFetch(t,$('days').value,$('gfr').value,$('gto').value);c.lastFetch=new Date().toLocaleString();c.lastN=n;save();let x='';if(c.akey){try{x=' '+await aiRun()}catch(e){x=' Categorizing failed: '+e.message}}if(c.url&&c.token)await doSync();return n+' new expenses added.'+skipNote+x}),e=>run(async()=>{throw e}))};
   const cp=$('cp');if(cp)cp.onclick=()=>{const seen=new Set(),sm=(CFG().skipLog||[]).slice().sort((a,b)=>(b.amt?1:0)-(a.amt?1:0)).filter(x=>!seen.has(x.s)&&seen.add(x.s)).slice(0,6),t=sm.map(x=>`[${x.why}] ${x.s}\n${x.b}`).join('\n---\n');
    navigator.clipboard.writeText(t).then(()=>{msg='Copied. Paste it into the chat.';draw()},()=>{msg='Could not copy automatically. Select the text above and copy it.';draw()})};
   const am=$('am');if(am)am.onchange=()=>{CFG().aiMail=am.checked;save()};
+  const aia=$('aia');if(aia)aia.onchange=()=>{CFG().aiAll=aia.checked;save()};
+  $('apvb').onclick=()=>{const {G}=aiGroups(false);apvT=G.length?'Exactly what would be sent for '+G.length+' merchants (first 8 shown):\n'+JSON.stringify(G.slice(0,8).map(o=>({merchant:o.m,amounts:o.a,subject:o.s})),null,1):'Nothing is waiting for AI right now.';draw()};
+  $('pscr').onclick=()=>{let n=0;S.expenses.forEach(e=>{if(e.mail){const t=maskStore(e.mail.t||''),s=maskStore(e.mail.s||'');if(t!==e.mail.t||s!==e.mail.s)n++;e.mail.t=t;e.mail.s=s}});save();msg=n+' saved emails cleaned.';draw()};
+  const are=$('aire');if(are)are.onclick=()=>{const c=CFG();c.akey=$('ak').value.trim();save();if(!c.akey){msg='Add your Anthropic API key first.';return draw()}
+   if(!confirm('Send every expense to AI again and replace its category? Categories you set by hand are kept.'))return;
+   run(async()=>{const m=await aiRunAll(true);if(c.url&&c.token)await doSync().catch(()=>{});return m})};
   const rs=$('rs');if(rs)rs.onclick=()=>{CFG().seen={};save();msg='Skipped emails will be checked again on the next fetch.';draw()};
   const snap=()=>{S.backup={at:new Date().toLocaleString(),expenses:JSON.parse(JSON.stringify(S.expenses)),deleted:Object.assign({},S.deleted),seen:Object.assign({},CFG().seen||{}),rules:Object.assign({},S.rules),amtRules:Object.assign({},S.amtRules)}};
   const rwin=()=>({d:$('rdays').value,f:$('rfr').value,t:$('rto').value});
@@ -536,7 +577,7 @@ register({id:'sync',title:'Sync',ptitle:'More',render(){const c=CFG(),P=isPhone(
    gtoken().then(t=>run(async()=>{snap();S.expenses=keep?S.expenses.filter(e=>e.source==='manual'||e.source==='stmt'):[];S.deleted={};CFG().seen={};CFG().skipLog=[];pend=null;openMail=null;save();return 'Reset done. '+await refetch(t,w)}),e=>run(async()=>{throw e}))};
   $('rcat').onclick=()=>run(async()=>{const c=CFG(),hand=$('rman').checked;snap();if($('rmem').checked){S.rules={};S.amtRules={}}
    let n=0;S.expenses.forEach(e=>{if(e.manual&&!hand)return;const k=categorize(e.merchant,e.amount);if(k!==e.category){e.category=k;e.u=Date.now();n++}if(hand)e.manual=0});
-   let x='';if(c.akey){try{x=' '+await aiRun()}catch(er){x=' Smart categories failed: '+er.message}}save();return n+' expenses changed by rules.'+x});
+   let x='';if(c.akey){try{x=' '+(c.aiAll!==false?await aiRunAll(true):await aiRun())}catch(er){x=' AI categorizing failed: '+er.message}}save();return n+' expenses changed by rules.'+x});
   const ru=$('rundo');if(ru)ru.onclick=()=>{const b=S.backup;S.expenses=b.expenses;S.deleted=b.deleted;CFG().seen=b.seen;S.rules=b.rules||{};S.amtRules=b.amtRules||{};S.backup=null;save();msg='Restored the backup from '+b.at+'.';draw()};
   const ai=$('ai');if(ai)ai.onclick=()=>{const c=CFG();c.akey=$('ak').value.trim();save();if(!c.akey){msg='Add your Anthropic API key first.';return draw()}run(async()=>{const m=await aiRun();if(c.url&&c.token)await doSync().catch(()=>{});return m})};
   $('sy').onclick=()=>{const c=CFG();if(!c.url||!c.token){msg='Add the Mac address and token first.';return draw()}run(async()=>{await doSync();return 'Synced with your Mac.'})};
